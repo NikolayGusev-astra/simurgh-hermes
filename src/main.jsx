@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import {
   host,
+  writeClipboardText,
   useValue,
   atom,
   useI18n,
@@ -26,6 +27,7 @@ import {
 import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
 import { projectQueue, dueAt, markReply } from "./followup.mjs";
+import { sessionText, matchesSession } from "./identity.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -218,6 +220,26 @@ function App({ service, page = false }) {
   const now = Date.now();
   const [, tick] = useState(0);
   const [undo, setUndo] = useState(null);
+  const [copy, setCopy] = useState(null);
+  const copySeq = useRef(0);
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(null), 2800);
+    return () => clearTimeout(timer);
+  }, [copy]);
+  async function copySession(p, s, link) {
+    const seq = ++copySeq.current;
+    try {
+      await writeClipboardText(sessionText(p.name, s.id, link));
+      if (seq === copySeq.current)
+        setCopy({
+          key: key(p.name, s.id),
+          label: link ? t.linkCopied : t.idCopied,
+        });
+    } catch {
+      if (seq === copySeq.current) setCopy({ label: t.copyError, error: true });
+    }
+  }
   const refetch = data.refetch;
   useEffect(() => {
     if (connection !== "local") return;
@@ -372,6 +394,30 @@ function App({ service, page = false }) {
             {s.dismissed ? "↶" : "✓"}
           </button>
         )}
+        <button
+          type="button"
+          className="copy-session"
+          aria-label={`${t.copyId}: ${s.id}`}
+          title={`${t.copyId} · ${s.id}\nShift + ${t.copyLink}`}
+          onClick={(e) => copySession(p, s, e.shiftKey)}
+        >
+          {copy?.key === k ? (
+            "✓"
+          ) : (
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <rect x="7" y="7" width="10" height="11" rx="2" />
+              <path d="M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v.6" />
+            </svg>
+          )}
+        </button>
         <button
           aria-pressed={pinned}
           title={pinned ? t.unpin : t.pin}
@@ -542,10 +588,12 @@ function App({ service, page = false }) {
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) =>
       !query ||
-      [p.name, s.title, p.folders.find((f) => f.items.includes(s))?.name]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+      matchesSession(
+        p.name,
+        s,
+        p.folders.find((f) => f.items.includes(s))?.name,
+        query,
+      ),
   );
   const roster = (
     <>
@@ -764,6 +812,14 @@ function App({ service, page = false }) {
         </div>
       )}
       {(!page || target) && connection === "local" && actions}
+      {copy && (
+        <div
+          role="status"
+          className={"copy-status " + (copy.error ? "error" : "accent")}
+        >
+          {copy.label}
+        </div>
+      )}
       {undo && (
         <div className="line note" role="status">
           {t.read}

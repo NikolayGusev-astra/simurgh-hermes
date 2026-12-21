@@ -40,3 +40,5 @@ Screenshots below use the shipped UI with **example data**, not a user's history
 ![Arabic and SIGNAL](docs/rtl.png)
 
 In Needs me, click ✓ to mark only that reply as read in Simurgh. Undo immediately or use ↶ in the session tree. A new reply returns to the list. The local marker contains profile, session, reply ID when available and timestamp; it does not change Hermes read receipts or approve requests. A sent message counts as running for up to one minute pending a live worker signal. Live work has no such limit.
+
+Click the copy icon next to a chat to copy its stored ID. Shift-click copies `@session:profile/id` for another chat. Paste either into search. This only writes to the clipboard on click; no chat is opened or sent.

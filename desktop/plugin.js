@@ -2,6 +2,7 @@
 import { useEffect, useState as useState2, useRef } from "react";
 import {
   host,
+  writeClipboardText,
   useValue,
   atom,
   useI18n,
@@ -475,6 +476,11 @@ function resources(host2) {
 // src/strings.mjs
 var strings = {
   ru: {
+    copyId: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C ID \u0441\u0435\u0430\u043D\u0441\u0430",
+    copyLink: "\u043A\u043B\u0438\u043A: \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443 \u0441 \u043F\u0440\u043E\u0444\u0438\u043B\u0435\u043C",
+    idCopied: "ID \u0441\u0435\u0430\u043D\u0441\u0430 \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D",
+    linkCopied: "\u0421\u0441\u044B\u043B\u043A\u0430 \u043D\u0430 \u0441\u0435\u0430\u043D\u0441 \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u0430",
+    copyError: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C",
     dismiss: "\u041E\u0442\u043C\u0435\u0442\u0438\u0442\u044C \u043A\u0430\u043A \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u043D\u043D\u043E\u0435",
     restore: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u0432 \xAB\u0416\u0434\u0443\u0442 \u043C\u0435\u043D\u044F\xBB",
     undo: "\u041E\u0442\u043C\u0435\u043D\u0438\u0442\u044C",
@@ -541,6 +547,11 @@ var strings = {
     untitled: "\u0411\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F"
   },
   en: {
+    copyId: "Copy session ID",
+    copyLink: "click: copy profile link",
+    idCopied: "Session ID copied",
+    linkCopied: "Session link copied",
+    copyError: "Copy failed",
     dismiss: "Mark as read",
     restore: "Restore to Needs me",
     undo: "Undo",
@@ -607,6 +618,11 @@ var strings = {
     untitled: "Untitled"
   },
   ar: {
+    copyId: "\u0646\u0633\u062E \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062C\u0644\u0633\u0629",
+    copyLink: "\u0646\u0642\u0631\u0629 \u0644\u0646\u0633\u062E \u0631\u0627\u0628\u0637 \u0627\u0644\u062C\u0644\u0633\u0629 \u0645\u0639 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0634\u062E\u0635\u064A",
+    idCopied: "\u062A\u0645 \u0646\u0633\u062E \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062C\u0644\u0633\u0629",
+    linkCopied: "\u062A\u0645 \u0646\u0633\u062E \u0631\u0627\u0628\u0637 \u0627\u0644\u062C\u0644\u0633\u0629",
+    copyError: "\u062A\u0639\u0630\u0651\u0631 \u0627\u0644\u0646\u0633\u062E",
     dismiss: "\u0648\u0636\u0639 \u0639\u0644\u0627\u0645\u0629 \u0645\u0642\u0631\u0648\u0621",
     restore: "\u0625\u0639\u0627\u062F\u0629 \u0625\u0644\u0649 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0627\u0646\u062A\u0638\u0627\u0631",
     undo: "\u062A\u0631\u0627\u062C\u0639",
@@ -673,6 +689,11 @@ var strings = {
     untitled: "\u0628\u0644\u0627 \u0639\u0646\u0648\u0627\u0646"
   },
   fa: {
+    copyId: "\u06A9\u067E\u06CC \u0634\u0646\u0627\u0633\u0647 \u0646\u0634\u0633\u062A",
+    copyLink: "\u06A9\u0644\u06CC\u06A9 \u0628\u0631\u0627\u06CC \u06A9\u067E\u06CC \u067E\u06CC\u0648\u0646\u062F \u0628\u0627 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644",
+    idCopied: "\u0634\u0646\u0627\u0633\u0647 \u0646\u0634\u0633\u062A \u06A9\u067E\u06CC \u0634\u062F",
+    linkCopied: "\u067E\u06CC\u0648\u0646\u062F \u0646\u0634\u0633\u062A \u06A9\u067E\u06CC \u0634\u062F",
+    copyError: "\u06A9\u067E\u06CC \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F",
     dismiss: "\u0639\u0644\u0627\u0645\u062A \u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u062F\u0647",
     restore: "\u0628\u0627\u0632\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0628\u0647 \u0641\u0647\u0631\u0633\u062A \u0627\u0646\u062A\u0638\u0627\u0631",
     undo: "\u0648\u0627\u06AF\u0631\u062F",
@@ -1069,12 +1090,35 @@ function paint({ theme, renderedMode }) {
   };
 }
 
+// src/identity.mjs
+function sessionText(profile, id2, link = false) {
+  if (!link) return id2;
+  const value = `${profile}/${id2}`;
+  if (/[\s,.;:!?)\]}]$|\s/u.test(value)) {
+    const quote = ['"', "'", "`"].find((q) => !value.includes(q));
+    if (!quote || /[\r\n]/.test(value))
+      throw new Error("Unsupported reference");
+    return `@session:${quote}${value}${quote}`;
+  }
+  return `@session:${value}`;
+}
+function matchesSession(profile, s, folder, query) {
+  const q = query.trim();
+  if (q.startsWith("@session:")) {
+    let ref = q.slice(9);
+    if (['"', "'", "`"].includes(ref[0]) && ref.at(-1) === ref[0])
+      ref = ref.slice(1, -1);
+    return ref === `${profile}/${s.id}` || ref === s.id;
+  }
+  return [profile, s.title, folder, s.id].join(" ").toLowerCase().includes(q.toLowerCase());
+}
+
 // src/style.mjs
 var css = `
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
 .smg[data-theme=signal]{--round:1px;font-family:ui-monospace,monospace}
-.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .global-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex:none;padding:5px;border-bottom:1px solid var(--edge)}.smg .global-tools button{display:grid;justify-items:center;gap:3px;align-content:center;font-size:11px;padding:5px 1px;text-align:center}.smg .global-tools button svg{width:18px;height:18px}.smg .global-tools button:last-child{color:var(--gold)}.smg .global-tools button span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}@container sim (max-width:285px){.smg .global-tools button span{display:none}.smg .global-tools button{height:36px}}.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px;gap:2px}.smg .read-reply{flex:none;color:var(--ok);font-size:16px;min-width:28px;text-align:center}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .tools label:first-child{flex:1.75}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
+.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .global-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex:none;padding:5px;border-bottom:1px solid var(--edge)}.smg .global-tools button{display:grid;justify-items:center;gap:3px;align-content:center;font-size:11px;padding:5px 1px;text-align:center}.smg .global-tools button svg{width:18px;height:18px}.smg .global-tools button:last-child{color:var(--gold)}.smg .global-tools button span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}@container sim (max-width:285px){.smg .global-tools button span{display:none}.smg .global-tools button{height:36px}}.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px;gap:2px}.smg .copy-session{display:grid;place-items:center;flex:none;color:var(--muted);width:26px;padding:2px}.smg .copy-status{position:absolute;inset-inline:8px;bottom:40px;padding:8px;z-index:4;pointer-events:none;background:var(--paper);border:1px solid var(--edge);text-align:center;border-radius:var(--round)}.smg{position:relative}@media(hover:hover){.smg .session:not(:hover):not(:focus-within) .copy-session{opacity:.52}}.smg .read-reply{flex:none;color:var(--ok);font-size:16px;min-width:28px;text-align:center}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .tools label:first-child{flex:1.75}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
 `;
 
 // src/main.jsx
@@ -1228,6 +1272,26 @@ function App({ service, page = false }) {
   const now = Date.now();
   const [, tick] = useState2(0);
   const [undo, setUndo] = useState2(null);
+  const [copy, setCopy] = useState2(null);
+  const copySeq = useRef(0);
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(null), 2800);
+    return () => clearTimeout(timer);
+  }, [copy]);
+  async function copySession(p, s, link) {
+    const seq = ++copySeq.current;
+    try {
+      await writeClipboardText(sessionText(p.name, s.id, link));
+      if (seq === copySeq.current)
+        setCopy({
+          key: key(p.name, s.id),
+          label: link ? t.linkCopied : t.idCopied
+        });
+    } catch {
+      if (seq === copySeq.current) setCopy({ label: t.copyError, error: true });
+    }
+  }
   const refetch = data.refetch;
   useEffect(() => {
     if (connection !== "local") return;
@@ -1355,6 +1419,33 @@ function App({ service, page = false }) {
           title: s.dismissed ? t.restore : t.dismiss,
           onClick: () => acknowledge(p.name, s, s.dismissed),
           children: s.dismissed ? "\u21B6" : "\u2713"
+        }
+      ),
+      /* @__PURE__ */ jsx2(
+        "button",
+        {
+          type: "button",
+          className: "copy-session",
+          "aria-label": `${t.copyId}: ${s.id}`,
+          title: `${t.copyId} \xB7 ${s.id}
+Shift + ${t.copyLink}`,
+          onClick: (e) => copySession(p, s, e.shiftKey),
+          children: copy?.key === k ? "\u2713" : /* @__PURE__ */ jsxs2(
+            "svg",
+            {
+              width: "15",
+              height: "15",
+              viewBox: "0 0 20 20",
+              fill: "none",
+              stroke: "currentColor",
+              strokeWidth: "1.5",
+              "aria-hidden": "true",
+              children: [
+                /* @__PURE__ */ jsx2("rect", { x: "7", y: "7", width: "10", height: "11", rx: "2" }),
+                /* @__PURE__ */ jsx2("path", { d: "M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v.6" })
+              ]
+            }
+          )
         }
       ),
       /* @__PURE__ */ jsx2(
@@ -1511,7 +1602,12 @@ function App({ service, page = false }) {
     waiting: flat.filter(({ s }) => s.queue === "waiting")
   };
   const matches = (lists[scope] || flat).filter(
-    ({ p, s }) => !query || [p.name, s.title, p.folders.find((f) => f.items.includes(s))?.name].join(" ").toLowerCase().includes(query.toLowerCase())
+    ({ p, s }) => !query || matchesSession(
+      p.name,
+      s,
+      p.folders.find((f) => f.items.includes(s))?.name,
+      query
+    )
   );
   const roster = /* @__PURE__ */ jsxs2(Fragment, { children: [
     /* @__PURE__ */ jsx2(
@@ -1726,6 +1822,14 @@ function App({ service, page = false }) {
           ] })
         ] }),
         (!page || target) && connection === "local" && actions,
+        copy && /* @__PURE__ */ jsx2(
+          "div",
+          {
+            role: "status",
+            className: "copy-status " + (copy.error ? "error" : "accent"),
+            children: copy.label
+          }
+        ),
         undo && /* @__PURE__ */ jsxs2("div", { className: "line note", role: "status", children: [
           t.read,
           /* @__PURE__ */ jsx2(
