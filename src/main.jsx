@@ -4,6 +4,8 @@ import {
   useValue,
   atom,
   useI18n,
+  useTheme,
+  THEMES_AREA,
   useQuery,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
@@ -14,6 +16,7 @@ import { resources } from "./resources.mjs";
 import { strings } from "./strings.mjs";
 import { key, locale, activity, buckets, destination } from "./model.mjs";
 import { Bird, Mark } from "./bird.jsx";
+import { themes, paint } from "./themes.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -174,6 +177,8 @@ function App({ service, page = false }) {
     focus = useValue(host.state.focusedStoredSessionId),
     profile = useValue(host.state.focusedSessionProfile),
     connection = useValue(host.state.connectionId);
+  const appearance = useTheme();
+  const paintedName = appearance.theme.name.replace(/-(light|dark)$/, "");
   const lang = locale(settings.language, useI18n().locale, navigator.language),
     t = strings[lang],
     rtl = ["fa", "ar"].includes(lang);
@@ -501,7 +506,14 @@ function App({ service, page = false }) {
   return (
     <section
       className="smg"
-      data-theme={settings.theme}
+      data-theme={
+        paintedName === "simurgh-signal"
+          ? "signal"
+          : paintedName === "simurgh"
+            ? "simurgh"
+            : "native"
+      }
+      style={paint(appearance)}
       lang={lang}
       dir={rtl ? "rtl" : "ltr"}
     >
@@ -550,12 +562,14 @@ function App({ service, page = false }) {
           <label>
             {t.theme}
             <select
-              value={settings.theme}
-              onChange={(e) => save({ theme: e.target.value })}
+              value={appearance.themeName}
+              onChange={(e) => appearance.setTheme(e.target.value)}
             >
-              <option value="native">Native</option>
-              <option value="simurgh">Simurgh</option>
-              <option value="signal">SIGNAL</option>
+              {appearance.availableThemes.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.label}
+                </option>
+              ))}
             </select>
           </label>
           <label>
@@ -633,8 +647,13 @@ export default {
   id,
   name: "Simurgh",
   register(ctx) {
+    for (const theme of themes)
+      ctx.register({
+        id: "theme-" + theme.name,
+        area: THEMES_AREA,
+        data: theme,
+      });
     const prefs = atom({
-      theme: "native",
       language: "auto",
       last: {},
       folds: {},
