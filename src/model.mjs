@@ -29,12 +29,18 @@ export function recentSessions(people) {
     .flatMap((p) => p.sessions.map((s) => ({ p, s })))
     .sort((a, b) => stamp(b.s) - stamp(a.s));
 }
-export function buckets(data, none) {
+export function buckets(data, none, service = "Service sessions") {
   const all = new Map(
     data.projects.map((p) => [String(p.id), { ...p, items: [] }]),
   );
   all.set(null, { id: null, name: none, items: [] });
   for (const row of data.sessions) {
+    if (row.service) {
+      const serviceId = ":simurgh:tool";
+      if (!all.has(serviceId)) all.set(serviceId, { id: serviceId, name: service, unknown: true, items: [] });
+      all.get(serviceId).items.push(row);
+      continue;
+    }
     const id = row.projectId == null ? null : String(row.projectId);
     if (!all.has(id)) all.set(id, { id, name: id, items: [], unknown: true });
     all.get(id).items.push(row);

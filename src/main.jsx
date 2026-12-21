@@ -27,7 +27,7 @@ import {
 import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
 import { projectQueue, dueAt, markReply } from "./followup.mjs";
-import { sessionText, matchesSession } from "./identity.mjs";
+import { sessionText, matchesSession, profileLabel } from "./identity.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -125,7 +125,7 @@ function Resources({ p, kind, t, client, run, create, blocked }) {
                   {confirm?.id === item.id && confirm.paused === item.paused ? (
                     <>
                       <p>
-                        <bdi>{p.name}</bdi> · {t.question}{" "}
+                        <bdi>{p.label}</bdi> · {t.question}{" "}
                         <b>{item.paused ? t.resume : t.pause}</b>
                       </p>
                       <button
@@ -260,11 +260,12 @@ function App({ service, page = false }) {
     p.sessions = p.sessions.map((s) =>
       projectQueue(s, p.name, settings.dismissed, now),
     );
-    const folders = buckets(p, t.none),
+    const folders = buckets(p, t.none, t.serviceSessions),
       session = destination(p, settings.last[key(p.name)]),
       project = folders.find((f) => f.items.includes(session))?.name;
     return {
       ...p,
+      label: profileLabel(p.name),
       folders,
       session,
       project,
@@ -362,14 +363,14 @@ function App({ service, page = false }) {
         <button
           disabled={blocked}
           className={"line flex " + (selected ? "selected" : "")}
-          title={`${p.name} / ${s.title || s.id}`}
+          title={`${p.label} / ${s.title || s.id}`}
           onClick={() => open(p, s.id)}
         >
           <span className="clip flex">
             <bdi>{s.title || t.untitled}</bdi>
             {flat && (
               <small className="clip">
-                {p.name} / {p.folders.find((f) => f.items.includes(s))?.name}
+                {p.label} / {p.folders.find((f) => f.items.includes(s))?.name}
               </small>
             )}
           </span>
@@ -501,7 +502,7 @@ function App({ service, page = false }) {
           </button>
           {!f.unknown && (
             <button
-              title={`${t.create} · ${p.name} / ${f.name}`}
+              title={`${t.create} · ${p.label} / ${f.name}`}
               disabled={blocked}
               onClick={() => create(p, f.id)}
             >
@@ -529,17 +530,17 @@ function App({ service, page = false }) {
           <button
             className={"line flex profile " + (chosen ? "selected" : "")}
             onClick={() => go(p)}
-            title={`${p.name} / ${p.session?.title || t.create}`}
+            title={`${p.label} / ${p.session?.title || t.create}`}
           >
             <span className="avatar">
-              {Array.from(p.name)[0]?.toUpperCase()}
+              {Array.from(p.label)[0]?.toUpperCase()}
             </span>
-            <bdi className="clip flex">{p.name}</bdi>
+            <bdi className="clip flex">{p.label}</bdi>
             {count > 0 && <span className="number">{count}</span>}
             <Mark t={t} state={p.status} full={p.status !== "idle"} />
           </button>
           <button
-            aria-label={`${t.projects}: ${p.name}`}
+            aria-label={`${t.projects}: ${p.label}`}
             aria-expanded={expanded}
             onClick={() => flip(k, chosen)}
           >
@@ -655,7 +656,7 @@ function App({ service, page = false }) {
         {target.kind !== "create" && <option value="">{t.all}</option>}
         {people.map((p) => (
           <option key={p.name} value={p.name}>
-            {p.name}
+            {p.label}
           </option>
         ))}
       </select>
@@ -665,7 +666,7 @@ function App({ service, page = false }) {
         (assigned ? [assigned] : people).map((p) => (
           <div className="section" key={key(p.name, target.kind)}>
             <div className="line">
-              <bdi className="accent clip flex">{p.name}</bdi>
+              <bdi className="accent clip flex">{p.label}</bdi>
               {target.kind === "create" && <small>{t.project}</small>}
             </div>
             <Resources
@@ -688,10 +689,10 @@ function App({ service, page = false }) {
       {people.map((p) => (
         <button
           key={p.name}
-          title={`${p.name}: ${t[p.status]}`}
+          title={`${p.label}: ${t[p.status]}`}
           onClick={() => go(p)}
         >
-          <span className="avatar">{p.name.slice(0, 2)}</span>
+          <span className="avatar">{p.label.slice(0, 2)}</span>
           <Mark t={t} state={p.status} />
         </button>
       ))}

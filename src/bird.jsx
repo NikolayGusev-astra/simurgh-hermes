@@ -8,20 +8,33 @@ export function Mark({ state, t, full = false }) {
     </span>
   );
 }
+const PAGE_SIZE = 10;
+// Keep the six original sections. Split off two paths per extra profile
+// from the outer four sections, never duplicating paths or focus targets.
+function birdZones(shown, legacySix) {
+  const zones = (shown.length ? shown : [null]).map((p) => ({ p, paths: [] }));
+  for (let section = 0; section < 6; section++) {
+    const base = (section + (legacySix ? 1 : 0)) % zones.length;
+    const extra = section + 6;
+    const start = Math.floor(section / 2) * 5;
+    for (let j = 0; j < 5; j++) {
+      const owner = j >= 3 && extra < zones.length ? extra : base;
+      zones[owner].paths.push({ d: feathers[start + j], j, mirror: section % 2, top: section < 2 });
+    }
+  }
+  return zones;
+}
 export function Bird({ people, t, go, mini = false }) {
   const [hot, set] = useState(null),
     [bottom, place] = useState(false);
-  const current = people.find((p) => p.name === hot);
   const fixed = [...people].sort((a, b) => a.slot - b.slot);
-  const slots = [1, 2, 3, 4, 5, 0].map(
-    (n, i) => fixed[fixed.length === 6 ? n : i % fixed.length],
-  );
-  const count = Math.ceil(people.length / 6);
+  const count = Math.ceil(fixed.length / PAGE_SIZE);
   const [index, page] = useState(0);
   const segment = index < count ? index : 0;
-  const shown = fixed.slice(segment * 6, segment * 6 + 6);
-  const targets =
-    people.length > 6 ? slots.map((_, i) => shown[i % shown.length]) : slots;
+  const start = segment * PAGE_SIZE;
+  const shown = fixed.slice(start, start + PAGE_SIZE);
+  const current = shown.find((p) => p.name === hot);
+  const targets = birdZones(shown, fixed.length === 6);
   const svg = (
     <svg
       viewBox="0 0 440 326"
@@ -41,17 +54,16 @@ export function Bird({ people, t, go, mini = false }) {
           <circle cx="220" cy="159" r="151" />
         </g>
       )}
-      {targets.map((p, i) => {
+      {targets.map(({ p, paths }, i) => {
         const s = p?.status || "idle",
           msg =
             p &&
-            [p.name, t[s], p.project, p.session?.title || t.create]
+            [p.label, t[s], p.project, p.session?.title || t.create]
               .filter(Boolean)
               .join(" / ");
         return (
           <g
             key={i}
-            transform={i % 2 ? "translate(440 0) scale(-1 1)" : ""}
             fill={
               {
                 busy: "var(--ok)",
@@ -68,11 +80,11 @@ export function Bird({ people, t, go, mini = false }) {
                   tabIndex: 0,
                   "aria-label": msg,
                   onMouseEnter: () => {
-                    place(i < 2);
+                    place(paths[0].top);
                     set(p.name);
                   },
                   onFocus: () => {
-                    place(i < 2);
+                    place(paths[0].top);
                     set(p.name);
                   },
                   onBlur: () => set(null),
@@ -87,17 +99,16 @@ export function Bird({ people, t, go, mini = false }) {
                 }
               : {})}
           >
-            {feathers
-              .slice(Math.floor(i / 2) * 5, Math.floor(i / 2) * 5 + 5)
-              .map((d, j) => (
-                <path
-                  key={j}
-                  stroke="var(--paper)"
-                  strokeWidth="1.6"
-                  opacity={[1, 0.76, 0.56, 0.85, 0.66][j]}
-                  d={d}
-                />
-              ))}
+            {paths.map(({ d, j, mirror }, k) => (
+              <path
+                key={k}
+                transform={mirror ? "translate(440 0) scale(-1 1)" : undefined}
+                stroke="var(--paper)"
+                strokeWidth="1.6"
+                opacity={[1, 0.76, 0.56, 0.85, 0.66][j]}
+                d={d}
+              />
+            ))}
           </g>
         );
       })}
@@ -123,7 +134,7 @@ export function Bird({ people, t, go, mini = false }) {
             style={bottom ? { bottom: 0 } : { top: 0 }}
           >
             <div className="line">
-              <bdi className="clip accent">{current.name}</bdi>
+              <bdi className="clip accent">{current.label}</bdi>
               <Mark state={current.status} t={t} full />
             </div>
             <small className="clip">{current.project}</small>
@@ -140,6 +151,7 @@ export function Bird({ people, t, go, mini = false }) {
           {Array.from({ length: count }, (_, n) => (
             <button
               key={n}
+              aria-current={segment === n ? "page" : undefined}
               className={segment === n ? "selected" : ""}
               onClick={() => {
                 page(n);
@@ -161,9 +173,11 @@ export function Bird({ people, t, go, mini = false }) {
               onMouseEnter={() => set(p.name)}
               onMouseLeave={() => set(null)}
               onClick={() => go(p)}
-              title={p.session?.title || t.create}
+              onFocus={() => set(p.name)}
+              onBlur={() => set(null)}
+              title={`${p.label} / ${p.session?.title || t.create}`}
             >
-              <bdi className="clip flex">{p.name}</bdi>
+              <bdi className="clip flex">{p.label}</bdi>
               <Mark state={p.status} t={t} full />
             </button>
           ))}

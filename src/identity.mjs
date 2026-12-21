@@ -1,3 +1,11 @@
+// Local display names only; route, storage and session references use the ID.
+const names = new Map([
+  ["reviewer", "Разработка"],
+  ["infra", "Инфраструктура"],
+  ["writer", "Редакция"],
+]);
+export const profileLabel = (id) => names.get(id) ?? id;
+
 // Use the stored ID, never the transient runtime or lineage ID.
 export function sessionText(profile, id, link = false) {
   if (!link) return id;
@@ -18,7 +26,7 @@ export function matchesSession(profile, s, folder, query) {
       ref = ref.slice(1, -1);
     return ref === `${profile}/${s.id}` || ref === s.id;
   }
-  return [profile, s.title, folder, s.id]
+  return [profile, s.title, folder, s.id, profileLabel(profile)]
     .join(" ")
     .toLowerCase()
     .includes(q.toLowerCase());

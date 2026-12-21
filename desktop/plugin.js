@@ -231,6 +231,7 @@ function adapter(host2) {
           id: row.id,
           // Match Desktop sessionTitle. Leave the final placeholder to the locale.
           title: typeof row.title === "string" && row.title.trim() || typeof row.preview === "string" && row.preview.trim() || "",
+          ...["tool", "cron", "oneshot", "kanban", "subagent"].includes(row.source) ? { service: true } : {},
           projectId: projectOf(row),
           status: states[rank2] === "idle" && row.end_reason === "error" ? "error" : states[rank2],
           unread: row.unread === true,
@@ -512,6 +513,7 @@ var strings = {
     unpin: "\u041E\u0442\u043A\u0440\u0435\u043F\u0438\u0442\u044C",
     empty: "\u041D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E",
     none: "\u0411\u0435\u0437 \u043F\u0440\u043E\u0435\u043A\u0442\u0430",
+    serviceSessions: "\u0421\u043B\u0443\u0436\u0435\u0431\u043D\u044B\u0435 \u0441\u0435\u0441\u0441\u0438\u0438",
     inbox: "\u0412\u0445\u043E\u0434\u044F\u0449\u0438\u0435",
     artifacts: "\u0410\u0440\u0442\u0435\u0444\u0430\u043A\u0442\u044B",
     cron: "\u041A\u0440\u043E\u043D",
@@ -583,6 +585,7 @@ var strings = {
     unpin: "Unpin",
     empty: "No results",
     none: "No project",
+    serviceSessions: "Service sessions",
     inbox: "Inbox",
     artifacts: "Artifacts",
     cron: "Cron",
@@ -654,6 +657,7 @@ var strings = {
     unpin: "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u062A\u062B\u0628\u064A\u062A",
     empty: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u062A\u0627\u0626\u062C",
     none: "\u0628\u0644\u0627 \u0645\u0634\u0631\u0648\u0639",
+    serviceSessions: "\u062C\u0644\u0633\u0627\u062A \u0627\u0644\u062E\u062F\u0645\u0629",
     inbox: "\u0627\u0644\u0648\u0627\u0631\u062F",
     artifacts: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
     cron: "\u0627\u0644\u062C\u062F\u0648\u0644\u0629",
@@ -725,6 +729,7 @@ var strings = {
     unpin: "\u0628\u0631\u062F\u0627\u0634\u062A\u0646 \u0633\u0646\u062C\u0627\u0642",
     empty: "\u0646\u062A\u06CC\u062C\u0647\u200C\u0627\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F",
     none: "\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u0698\u0647",
+    serviceSessions: "\u0646\u0634\u0633\u062A\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u06CC\u0633",
     inbox: "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC",
     artifacts: "\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627",
     cron: "\u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC",
@@ -788,12 +793,18 @@ function recentProfiles(rows) {
 function recentSessions(people) {
   return people.flatMap((p) => p.sessions.map((s) => ({ p, s }))).sort((a, b) => stamp(b.s) - stamp(a.s));
 }
-function buckets(data, none) {
+function buckets(data, none, service = "Service sessions") {
   const all = new Map(
     data.projects.map((p) => [String(p.id), { ...p, items: [] }])
   );
   all.set(null, { id: null, name: none, items: [] });
   for (const row of data.sessions) {
+    if (row.service) {
+      const serviceId = ":simurgh:tool";
+      if (!all.has(serviceId)) all.set(serviceId, { id: serviceId, name: service, unknown: true, items: [] });
+      all.get(serviceId).items.push(row);
+      continue;
+    }
     const id2 = row.projectId == null ? null : String(row.projectId);
     if (!all.has(id2)) all.set(id2, { id: id2, name: id2, items: [], unknown: true });
     all.get(id2).items.push(row);
@@ -839,18 +850,30 @@ function Mark({ state, t, full = false }) {
     ] })
   ] });
 }
+var PAGE_SIZE = 10;
+function birdZones(shown, legacySix) {
+  const zones = (shown.length ? shown : [null]).map((p) => ({ p, paths: [] }));
+  for (let section = 0; section < 6; section++) {
+    const base = (section + (legacySix ? 1 : 0)) % zones.length;
+    const extra = section + 6;
+    const start = Math.floor(section / 2) * 5;
+    for (let j = 0; j < 5; j++) {
+      const owner = j >= 3 && extra < zones.length ? extra : base;
+      zones[owner].paths.push({ d: feathers[start + j], j, mirror: section % 2, top: section < 2 });
+    }
+  }
+  return zones;
+}
 function Bird({ people, t, go, mini = false }) {
   const [hot, set] = useState(null), [bottom, place] = useState(false);
-  const current = people.find((p) => p.name === hot);
   const fixed = [...people].sort((a, b) => a.slot - b.slot);
-  const slots = [1, 2, 3, 4, 5, 0].map(
-    (n, i) => fixed[fixed.length === 6 ? n : i % fixed.length]
-  );
-  const count = Math.ceil(people.length / 6);
+  const count = Math.ceil(fixed.length / PAGE_SIZE);
   const [index, page] = useState(0);
   const segment = index < count ? index : 0;
-  const shown = fixed.slice(segment * 6, segment * 6 + 6);
-  const targets = people.length > 6 ? slots.map((_, i) => shown[i % shown.length]) : slots;
+  const start = segment * PAGE_SIZE;
+  const shown = fixed.slice(start, start + PAGE_SIZE);
+  const current = shown.find((p) => p.name === hot);
+  const targets = birdZones(shown, fixed.length === 6);
   const svg = /* @__PURE__ */ jsxs(
     "svg",
     {
@@ -870,12 +893,11 @@ function Bird({ people, t, go, mini = false }) {
           /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "142" }),
           /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "151" })
         ] }),
-        targets.map((p, i) => {
-          const s = p?.status || "idle", msg = p && [p.name, t[s], p.project, p.session?.title || t.create].filter(Boolean).join(" / ");
+        targets.map(({ p, paths }, i) => {
+          const s = p?.status || "idle", msg = p && [p.label, t[s], p.project, p.session?.title || t.create].filter(Boolean).join(" / ");
           return /* @__PURE__ */ jsx(
             "g",
             {
-              transform: i % 2 ? "translate(440 0) scale(-1 1)" : "",
               fill: {
                 busy: "var(--ok)",
                 waiting: "var(--warn)",
@@ -889,11 +911,11 @@ function Bird({ people, t, go, mini = false }) {
                 tabIndex: 0,
                 "aria-label": msg,
                 onMouseEnter: () => {
-                  place(i < 2);
+                  place(paths[0].top);
                   set(p.name);
                 },
                 onFocus: () => {
-                  place(i < 2);
+                  place(paths[0].top);
                   set(p.name);
                 },
                 onBlur: () => set(null),
@@ -906,15 +928,16 @@ function Bird({ people, t, go, mini = false }) {
                   if (e.key === "Escape") set(null);
                 }
               } : {},
-              children: feathers.slice(Math.floor(i / 2) * 5, Math.floor(i / 2) * 5 + 5).map((d, j) => /* @__PURE__ */ jsx(
+              children: paths.map(({ d, j, mirror }, k) => /* @__PURE__ */ jsx(
                 "path",
                 {
+                  transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
                   stroke: "var(--paper)",
                   strokeWidth: "1.6",
                   opacity: [1, 0.76, 0.56, 0.85, 0.66][j],
                   d
                 },
-                j
+                k
               ))
             },
             i
@@ -946,7 +969,7 @@ function Bird({ people, t, go, mini = false }) {
           style: bottom ? { bottom: 0 } : { top: 0 },
           children: [
             /* @__PURE__ */ jsxs("div", { className: "line", children: [
-              /* @__PURE__ */ jsx("bdi", { className: "clip accent", children: current.name }),
+              /* @__PURE__ */ jsx("bdi", { className: "clip accent", children: current.label }),
               /* @__PURE__ */ jsx(Mark, { state: current.status, t, full: true })
             ] }),
             /* @__PURE__ */ jsx("small", { className: "clip", children: current.project }),
@@ -960,6 +983,7 @@ function Bird({ people, t, go, mini = false }) {
     count > 1 && /* @__PURE__ */ jsx("div", { className: "line", children: Array.from({ length: count }, (_, n) => /* @__PURE__ */ jsx(
       "button",
       {
+        "aria-current": segment === n ? "page" : void 0,
         className: segment === n ? "selected" : "",
         onClick: () => {
           page(n);
@@ -976,9 +1000,11 @@ function Bird({ people, t, go, mini = false }) {
         onMouseEnter: () => set(p.name),
         onMouseLeave: () => set(null),
         onClick: () => go(p),
-        title: p.session?.title || t.create,
+        onFocus: () => set(p.name),
+        onBlur: () => set(null),
+        title: `${p.label} / ${p.session?.title || t.create}`,
         children: [
-          /* @__PURE__ */ jsx("bdi", { className: "clip flex", children: p.name }),
+          /* @__PURE__ */ jsx("bdi", { className: "clip flex", children: p.label }),
           /* @__PURE__ */ jsx(Mark, { state: p.status, t, full: true })
         ]
       },
@@ -1091,6 +1117,12 @@ function paint({ theme, renderedMode }) {
 }
 
 // src/identity.mjs
+var names = /* @__PURE__ */ new Map([
+  ["reviewer", "\u0420\u0430\u0437\u0440\u0430\u0431\u043E\u0442\u043A\u0430"],
+  ["infra", "\u0418\u043D\u0444\u0440\u0430\u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0430"],
+  ["writer", "\u0420\u0435\u0434\u0430\u043A\u0446\u0438\u044F"]
+]);
+var profileLabel = (id2) => names.get(id2) ?? id2;
 function sessionText(profile, id2, link = false) {
   if (!link) return id2;
   const value = `${profile}/${id2}`;
@@ -1110,7 +1142,7 @@ function matchesSession(profile, s, folder, query) {
       ref = ref.slice(1, -1);
     return ref === `${profile}/${s.id}` || ref === s.id;
   }
-  return [profile, s.title, folder, s.id].join(" ").toLowerCase().includes(q.toLowerCase());
+  return [profile, s.title, folder, s.id, profileLabel(profile)].join(" ").toLowerCase().includes(q.toLowerCase());
 }
 
 // src/style.mjs
@@ -1119,6 +1151,8 @@ var css = `
 
 .smg[data-theme=signal]{--round:1px;font-family:ui-monospace,monospace}
 .smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .global-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex:none;padding:5px;border-bottom:1px solid var(--edge)}.smg .global-tools button{display:grid;justify-items:center;gap:3px;align-content:center;font-size:11px;padding:5px 1px;text-align:center}.smg .global-tools button svg{width:18px;height:18px}.smg .global-tools button:last-child{color:var(--gold)}.smg .global-tools button span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}@container sim (max-width:285px){.smg .global-tools button span{display:none}.smg .global-tools button{height:36px}}.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px;gap:2px}.smg .copy-session{display:grid;place-items:center;flex:none;color:var(--muted);width:26px;padding:2px}.smg .copy-status{position:absolute;inset-inline:8px;bottom:40px;padding:8px;z-index:4;pointer-events:none;background:var(--paper);border:1px solid var(--edge);text-align:center;border-radius:var(--round)}.smg{position:relative}@media(hover:hover){.smg .session:not(:hover):not(:focus-within) .copy-session{opacity:.52}}.smg .read-reply{flex:none;color:var(--ok);font-size:16px;min-width:28px;text-align:center}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .tools label:first-child{flex:1.75}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
+.smg .roster .clip,.smg .tip .accent{white-space:normal;overflow-wrap:anywhere}
+@container sim (max-width:295px){.smg .roster .extra,.smg .tip .extra{display:none}}
 `;
 
 // src/main.jsx
@@ -1132,12 +1166,12 @@ function guard() {
 }
 async function read(api) {
   guard();
-  const names = Array.from(new Set(await api.profiles()));
+  const names2 = Array.from(new Set(await api.profiles()));
   const result = [];
   let next = 0;
   async function worker() {
-    while (next < names.length) {
-      const i = next++, name = names[i];
+    while (next < names2.length) {
+      const i = next++, name = names2[i];
       guard();
       try {
         result[i] = { name, ...await api.snapshot(name) };
@@ -1146,7 +1180,7 @@ async function read(api) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, names.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(3, names2.length) }, worker));
   guard();
   return result;
 }
@@ -1202,7 +1236,7 @@ function Resources({ p, kind, t, client, run, create, blocked }) {
           /* @__PURE__ */ jsx2("div", { children: /* @__PURE__ */ jsx2("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
           kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx2("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs2(Fragment, { children: [
             /* @__PURE__ */ jsxs2("p", { children: [
-              /* @__PURE__ */ jsx2("bdi", { children: p.name }),
+              /* @__PURE__ */ jsx2("bdi", { children: p.label }),
               " \xB7 ",
               t.question,
               " ",
@@ -1312,9 +1346,10 @@ function App({ service, page = false }) {
     p.sessions = p.sessions.map(
       (s) => projectQueue(s, p.name, settings.dismissed, now)
     );
-    const folders = buckets(p, t.none), session = destination(p, settings.last[key(p.name)]), project = folders.find((f) => f.items.includes(session))?.name;
+    const folders = buckets(p, t.none, t.serviceSessions), session = destination(p, settings.last[key(p.name)]), project = folders.find((f) => f.items.includes(session))?.name;
     return {
       ...p,
+      label: profileLabel(p.name),
       folders,
       session,
       project,
@@ -1395,13 +1430,13 @@ function App({ service, page = false }) {
         {
           disabled: blocked,
           className: "line flex " + (selected ? "selected" : ""),
-          title: `${p.name} / ${s.title || s.id}`,
+          title: `${p.label} / ${s.title || s.id}`,
           onClick: () => open(p, s.id),
           children: [
             /* @__PURE__ */ jsxs2("span", { className: "clip flex", children: [
               /* @__PURE__ */ jsx2("bdi", { children: s.title || t.untitled }),
               flat2 && /* @__PURE__ */ jsxs2("small", { className: "clip", children: [
-                p.name,
+                p.label,
                 " / ",
                 p.folders.find((f) => f.items.includes(s))?.name
               ] })
@@ -1528,7 +1563,7 @@ Shift + ${t.copyLink}`,
         !f.unknown && /* @__PURE__ */ jsx2(
           "button",
           {
-            title: `${t.create} \xB7 ${p.name} / ${f.name}`,
+            title: `${t.create} \xB7 ${p.label} / ${f.name}`,
             disabled: blocked,
             onClick: () => create(p, f.id),
             children: "\uFF0B"
@@ -1550,10 +1585,10 @@ Shift + ${t.copyLink}`,
           {
             className: "line flex profile " + (chosen ? "selected" : ""),
             onClick: () => go(p),
-            title: `${p.name} / ${p.session?.title || t.create}`,
+            title: `${p.label} / ${p.session?.title || t.create}`,
             children: [
-              /* @__PURE__ */ jsx2("span", { className: "avatar", children: Array.from(p.name)[0]?.toUpperCase() }),
-              /* @__PURE__ */ jsx2("bdi", { className: "clip flex", children: p.name }),
+              /* @__PURE__ */ jsx2("span", { className: "avatar", children: Array.from(p.label)[0]?.toUpperCase() }),
+              /* @__PURE__ */ jsx2("bdi", { className: "clip flex", children: p.label }),
               count > 0 && /* @__PURE__ */ jsx2("span", { className: "number", children: count }),
               /* @__PURE__ */ jsx2(Mark, { t, state: p.status, full: p.status !== "idle" })
             ]
@@ -1562,7 +1597,7 @@ Shift + ${t.copyLink}`,
         /* @__PURE__ */ jsx2(
           "button",
           {
-            "aria-label": `${t.projects}: ${p.name}`,
+            "aria-label": `${t.projects}: ${p.label}`,
             "aria-expanded": expanded,
             onClick: () => flip(k, chosen),
             children: expanded ? "\u2304" : rtl ? "\u2039" : "\u203A"
@@ -1666,13 +1701,13 @@ Shift + ${t.copyLink}`,
         onChange: (e) => select({ ...target, profile: e.target.value || null }),
         children: [
           target.kind !== "create" && /* @__PURE__ */ jsx2("option", { value: "", children: t.all }),
-          people.map((p) => /* @__PURE__ */ jsx2("option", { value: p.name, children: p.name }, p.name))
+          people.map((p) => /* @__PURE__ */ jsx2("option", { value: p.name, children: p.label }, p.name))
         ]
       }
     ),
     target.profile && !assigned ? /* @__PURE__ */ jsx2("div", { className: "note", children: t.failed }) : (assigned ? [assigned] : people).map((p) => /* @__PURE__ */ jsxs2("div", { className: "section", children: [
       /* @__PURE__ */ jsxs2("div", { className: "line", children: [
-        /* @__PURE__ */ jsx2("bdi", { className: "accent clip flex", children: p.name }),
+        /* @__PURE__ */ jsx2("bdi", { className: "accent clip flex", children: p.label }),
         target.kind === "create" && /* @__PURE__ */ jsx2("small", { children: t.project })
       ] }),
       /* @__PURE__ */ jsx2(
@@ -1691,10 +1726,10 @@ Shift + ${t.copyLink}`,
   ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people, t, go }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
     "button",
     {
-      title: `${p.name}: ${t[p.status]}`,
+      title: `${p.label}: ${t[p.status]}`,
       onClick: () => go(p),
       children: [
-        /* @__PURE__ */ jsx2("span", { className: "avatar", children: p.name.slice(0, 2) }),
+        /* @__PURE__ */ jsx2("span", { className: "avatar", children: p.label.slice(0, 2) }),
         /* @__PURE__ */ jsx2(Mark, { t, state: p.status })
       ]
     },

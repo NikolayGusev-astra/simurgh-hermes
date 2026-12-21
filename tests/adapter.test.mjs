@@ -84,6 +84,16 @@ function fixture() {
   };
 }
 
+test("service runs do not inflate Home; user and peer chats stay accessible", async () => {
+  const { api, page } = fixture();
+  const sources = ["cron", "oneshot", "tool", "kanban", "subagent", "local", "a2a", "gui", "cli"];
+  page.sessions = sources.map((source, i) => ({ source, profile: "worker", id: `row-${i}`, message_count: i === 7 ? 0 : 1 }));
+  const { sessions } = await api.snapshot("work");
+  assert.deepEqual(sessions.map(s => !!s.service), [true,true,true,true,true,false,false,false,false]);
+  assert.equal(sessions.length, sources.length);
+  assert.ok(sessions.every(s => s.projectId === null));
+});
+
 test("Desktop title precedence: explicit name, preview, then untitled", async () => {
   const { api, page } = fixture();
   page.sessions = [

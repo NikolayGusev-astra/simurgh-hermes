@@ -166,6 +166,9 @@ export function adapter(host) {
             (typeof row.title === "string" && row.title.trim()) ||
             (typeof row.preview === "string" && row.preview.trim()) ||
             "",
+          ...(["tool", "cron", "oneshot", "kanban", "subagent"].includes(row.source)
+            ? { service: true }
+            : {}),
           projectId: projectOf(row),
           status:
             states[rank] === "idle" && row.end_reason === "error"
