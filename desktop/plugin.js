@@ -380,8 +380,10 @@ var strings = {
     collapse: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u0432\u0441\u0435",
     expand: "\u0420\u0430\u0437\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u0432\u0441\u0435",
     overview: "\u041E\u0431\u0437\u043E\u0440",
-    shrink: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u043F\u0430\u043D\u0435\u043B\u044C",
-    grow: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043F\u0430\u043D\u0435\u043B\u044C",
+    hideSidebar: "\u0421\u043A\u0440\u044B\u0442\u044C \u043B\u0435\u0432\u0443\u044E \u043F\u0430\u043D\u0435\u043B\u044C",
+    toggleSidebar: "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0438\u043B\u0438 \u0441\u043A\u0440\u044B\u0442\u044C \u043B\u0435\u0432\u0443\u044E \u043F\u0430\u043D\u0435\u043B\u044C",
+    shrink: "\u0422\u043E\u043B\u044C\u043A\u043E \u0430\u0432\u0430\u0442\u0430\u0440\u044B",
+    grow: "\u0414\u0435\u0440\u0435\u0432\u043E \u043F\u0440\u043E\u0444\u0438\u043B\u0435\u0439",
     idle: "\u0421\u0432\u043E\u0431\u043E\u0434\u0435\u043D",
     busy: "\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442",
     needs: "\u0416\u0434\u0451\u0442 \u043E\u0442\u0432\u0435\u0442\u0430",
@@ -438,8 +440,10 @@ var strings = {
     collapse: "Collapse all",
     expand: "Expand all",
     overview: "Overview",
-    shrink: "Collapse sidebar",
-    grow: "Open sidebar",
+    hideSidebar: "Hide left sidebar",
+    toggleSidebar: "Toggle left sidebar",
+    shrink: "Avatars only",
+    grow: "Profile tree",
     idle: "Idle",
     busy: "Running",
     needs: "Needs input",
@@ -496,8 +500,10 @@ var strings = {
     collapse: "\u0637\u064A\u0651 \u0627\u0644\u0643\u0644",
     expand: "\u062A\u0648\u0633\u064A\u0639 \u0627\u0644\u0643\u0644",
     overview: "\u0646\u0638\u0631\u0629 \u0639\u0627\u0645\u0629",
-    shrink: "\u0637\u064A\u0651 \u0627\u0644\u0642\u0627\u0626\u0645\u0629",
-    grow: "\u0641\u062A\u062D \u0627\u0644\u0642\u0627\u0626\u0645\u0629",
+    hideSidebar: "\u0625\u062E\u0641\u0627\u0621 \u0627\u0644\u0644\u0648\u062D\u0629 \u0627\u0644\u064A\u0633\u0631\u0649",
+    toggleSidebar: "\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u0644\u0648\u062D\u0629 \u0627\u0644\u064A\u0633\u0631\u0649 \u0623\u0648 \u0625\u062E\u0641\u0627\u0624\u0647\u0627",
+    shrink: "\u0627\u0644\u0635\u0648\u0631 \u0641\u0642\u0637",
+    grow: "\u0634\u062C\u0631\u0629 \u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0634\u062E\u0635\u064A\u0629",
     idle: "\u0645\u062A\u0627\u062D",
     busy: "\u064A\u0639\u0645\u0644",
     needs: "\u064A\u0646\u062A\u0638\u0631 \u0627\u0644\u0631\u062F",
@@ -554,8 +560,10 @@ var strings = {
     collapse: "\u0628\u0633\u062A\u0646 \u0647\u0645\u0647",
     expand: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0647\u0645\u0647",
     overview: "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
-    shrink: "\u062C\u0645\u0639 \u06A9\u0631\u062F\u0646 \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC",
-    grow: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC",
+    hideSidebar: "\u067E\u0646\u0647\u0627\u0646 \u06A9\u0631\u062F\u0646 \u067E\u0646\u0644 \u0686\u067E",
+    toggleSidebar: "\u0646\u0645\u0627\u06CC\u0634 \u06CC\u0627 \u067E\u0646\u0647\u0627\u0646 \u06A9\u0631\u062F\u0646 \u067E\u0646\u0644 \u0686\u067E",
+    shrink: "\u0641\u0642\u0637 \u0646\u0645\u0627\u062F\u0647\u0627",
+    grow: "\u062F\u0631\u062E\u062A \u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627",
     idle: "\u0622\u0632\u0627\u062F",
     busy: "\u062F\u0631 \u062D\u0627\u0644 \u06A9\u0627\u0631",
     needs: "\u0645\u0646\u062A\u0638\u0631 \u067E\u0627\u0633\u062E",
@@ -919,7 +927,7 @@ var css = `
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
 .smg[data-theme=signal]{--round:1px;font-family:ui-monospace,monospace}
-.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .actions,.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .actions button{font-size:12px;border:1px solid var(--edge);overflow-wrap:anywhere}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:245px){.smg .actions{grid-template-columns:1fr}.smg .logo span,.smg .extra{display:none}.smg .tree{margin-inline-start:4px}}
+.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .actions,.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .actions button{font-size:12px;border:1px solid var(--edge);overflow-wrap:anywhere}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .actions{grid-template-columns:1fr}.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
 `;
 
 // src/main.jsx
@@ -1359,6 +1367,40 @@ function App({ service, page = false }) {
             }
           ),
           /* @__PURE__ */ jsx2("div", { className: "end" }),
+          /* @__PURE__ */ jsx2(
+            "button",
+            {
+              className: "sidebar-toggle",
+              title: page ? t.toggleSidebar : t.hideSidebar,
+              "aria-label": page ? t.toggleSidebar : t.hideSidebar,
+              onClick: async () => {
+                try {
+                  const result = await service.toggleSidebar();
+                  if (!result?.ok) fail(true);
+                } catch {
+                  fail(true);
+                }
+              },
+              children: /* @__PURE__ */ jsxs2(
+                "svg",
+                {
+                  "aria-hidden": "true",
+                  width: "17",
+                  height: "17",
+                  viewBox: "0 0 20 20",
+                  fill: "none",
+                  stroke: "currentColor",
+                  strokeWidth: "1.5",
+                  strokeLinejoin: "round",
+                  strokeLinecap: "round",
+                  children: [
+                    /* @__PURE__ */ jsx2("rect", { x: "1.5", y: "2.5", width: "17", height: "15", rx: "2" }),
+                    /* @__PURE__ */ jsx2("path", { d: "M7 3v14 M14 7l-3 3 3 3" })
+                  ]
+                }
+              )
+            }
+          ),
           !page && /* @__PURE__ */ jsx2(
             "button",
             {
@@ -1367,7 +1409,7 @@ function App({ service, page = false }) {
                 select(null);
                 shrink(!compact);
               },
-              children: "\u25A5"
+              children: "\u22EE\u22EE"
             }
           ),
           /* @__PURE__ */ jsx2(
@@ -1493,6 +1535,7 @@ var main_default = {
       }
     };
     const service = {
+      toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
       save: (patch) => {
         const next = { ...prefs.get(), ...patch };

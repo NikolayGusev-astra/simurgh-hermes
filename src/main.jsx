@@ -531,6 +531,34 @@ function App({ service, page = false }) {
           <span>{t.name}</span>
         </button>
         <div className="end" />
+        <button
+          className="sidebar-toggle"
+          title={page ? t.toggleSidebar : t.hideSidebar}
+          aria-label={page ? t.toggleSidebar : t.hideSidebar}
+          onClick={async () => {
+            try {
+              const result = await service.toggleSidebar();
+              if (!result?.ok) fail(true);
+            } catch {
+              fail(true);
+            }
+          }}
+        >
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
+            <rect x="1.5" y="2.5" width="17" height="15" rx="2" />
+            <path d="M7 3v14 M14 7l-3 3 3 3" />
+          </svg>
+        </button>
         {!page && (
           <button
             title={compact ? t.grow : t.shrink}
@@ -539,7 +567,7 @@ function App({ service, page = false }) {
               shrink(!compact);
             }}
           >
-            ▥
+            ⋮⋮
           </button>
         )}
         <button
@@ -672,6 +700,7 @@ export default {
       },
     };
     const service = {
+      toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
       save: (patch) => {
         const next = { ...prefs.get(), ...patch };
