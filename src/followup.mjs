@@ -6,8 +6,42 @@ function time(value) {
 // Queue membership is separate from live status. A read receipt is never an answer.
 export function queue(s, now = Date.now()) {
   if (s.status !== "idle") return s.status;
-  if (!s.turn || s.turn.at <= now - ttl || s.turn.at > now) return "idle";
+  if (!s.turn || dueAt(s) <= now || s.turn.at > now) return "idle";
   return s.turn.role === "assistant" ? "waiting" : "busy";
+}
+// Bridge the gap before the live worker takes a sent prompt. A user message
+// alone is not evidence that an agent is still running hours later.
+export function dueAt(s) {
+  return s.turn && s.status === "idle"
+    ? s.turn.at + (s.turn.role === "user" ? 60000 : ttl)
+    : Infinity;
+}
+const markerKey = (profile, s) => JSON.stringify([profile, s.id]);
+const same = (mark, turn) =>
+  !!mark && mark.at === turn?.at && mark.id === turn?.id;
+export function markReply(marks, profile, s, now = Date.now(), undo = false) {
+  const next = Object.fromEntries(
+    Object.entries(marks).filter(([, v]) => v?.at > now - ttl),
+  );
+  const k = markerKey(profile, s);
+  if (undo) {
+    if (same(next[k], s.turn)) delete next[k];
+  } else if (s.status === "idle" && queue(s, now) === "waiting")
+    next[k] = { at: s.turn.at, id: s.turn.id };
+  return next;
+}
+export function projectQueue(s, profile, marks, now = Date.now()) {
+  const state = queue(s, now);
+  const dismissed =
+    s.status === "idle" &&
+    state === "waiting" &&
+    same(marks[markerKey(profile, s)], s.turn);
+  return {
+    ...s,
+    queue: dismissed ? "idle" : state,
+    dismissed,
+    unread: !dismissed && s.unread,
+  };
 }
 function classify(rows) {
   // The latest page is still in chronological order. Ignore system bookkeeping.
@@ -27,7 +61,13 @@ function classify(rows) {
     )
       return null;
     const at = time(m.timestamp);
-    return at ? { role: m.role, at } : null;
+    return at
+      ? {
+          role: m.role,
+          at,
+          id: m.row_id == null ? undefined : String(m.row_id),
+        }
+      : null;
   }
   return null;
 }
@@ -67,13 +107,18 @@ export function tracker() {
             const page = await read(row.id);
             if (page?.session_id !== row.id || !Array.isArray(page.rows))
               continue;
-            entry = { revision, turn: classify(page.rows) };
+            const turn = classify(page.rows);
+            entry = { revision, turn };
           } catch {
             continue;
           }
         }
         next.set(row.id, entry);
-        if (entry.turn) s.turn = entry.turn;
+        if (
+          entry.turn &&
+          !(entry.turn.role === "user" && (row.ended_at || row.end_reason))
+        )
+          s.turn = entry.turn;
       }
     }
     await Promise.all([worker(), worker()]);

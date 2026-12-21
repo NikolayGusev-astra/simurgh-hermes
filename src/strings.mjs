@@ -1,5 +1,6 @@
 export const strings = {
   ru: {
+dismiss:"Отметить как прочитанное", restore:"Вернуть в «Ждут меня»", undo:"Отменить", incomplete:"Часть профилей не загрузилась. Счётчики неполные.",
     shortNew: "Новый", reply: "Ответы агента остаются здесь 48 часов, даже после просмотра. Вопросы, требующие подтверждения, остаются до решения.",read:"Прочитано",unread:"Непрочитано",
     name: "Симург",
     search: "Профили, проекты, сеансы",
@@ -59,6 +60,7 @@ export const strings = {
     untitled: "Без названия",
   },
   en: {
+dismiss:"Mark as read", restore:"Restore to Needs me", undo:"Undo", incomplete:"Some profiles failed to load. Counts are partial.",
     shortNew: "New", reply: "Replies stay here for 48 hours, even after reading. Explicit requests for input stay until resolved.",read:"Read",unread:"Unread",
     name: "Simurgh",
     search: "Profiles, projects, sessions",
@@ -118,6 +120,7 @@ export const strings = {
     untitled: "Untitled",
   },
   ar: {
+dismiss:"وضع علامة مقروء", restore:"إعادة إلى قائمة الانتظار", undo:"تراجع", incomplete:"تعذّر تحميل بعض الملفات. الأعداد غير مكتملة.",
     shortNew: "جديد", reply: "تبقى الردود هنا 48 ساعة حتى بعد قراءتها. تبقى طلبات التأكيد حتى تتخذ قرارك.",read:"مقروء",unread:"غير مقروء",
     name: "السيمرغ",
     search: "الملفات الشخصية والمشاريع والجلسات",
@@ -177,6 +180,7 @@ export const strings = {
     untitled: "بلا عنوان",
   },
   fa: {
+dismiss:"علامت خوانده شده", restore:"بازگرداندن به فهرست انتظار", undo:"واگرد", incomplete:"بعضی پروفایل ها بارگیری نشدند. شمارش کامل نیست.",
     shortNew: "جدید", reply: "پاسخ\u200cها تا ۴۸ ساعت پس از ارسال، حتی بعد از خواندن، اینجا می\u200cمانند. درخواست تأیید تا زمان تصمیم باقی می\u200cماند.",read:"خوانده شده",unread:"خوانده نشده",
     name: "سیمرغ",
     search: "پروفایل\u200cها، پروژه\u200cها و نشست\u200cها",

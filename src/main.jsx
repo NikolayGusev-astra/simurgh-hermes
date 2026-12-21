@@ -25,7 +25,7 @@ import {
 } from "./model.mjs";
 import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
-import { queue } from "./followup.mjs";
+import { projectQueue, dueAt, markReply } from "./followup.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -207,7 +207,7 @@ function App({ service, page = false }) {
     [blocked, block] = useState(false),
     lock = useRef(false);
   const data = useQuery({
-    queryKey: [id, "roster", connection, "followup48"],
+    queryKey: [id, "roster", connection, "followup48-v2"],
     enabled: connection === "local",
     queryFn: () => read(api),
     refetchInterval: 20000,
@@ -215,7 +215,29 @@ function App({ service, page = false }) {
     staleTime: 6000,
     gcTime: 30000,
   });
+  const now = Date.now();
+  const [, tick] = useState(0);
+  const [undo, setUndo] = useState(null);
+  const refetch = data.refetch;
+  useEffect(() => {
+    if (connection !== "local") return;
+    let timer;
+    function update() {
+      clearTimeout(timer);
+      timer = setTimeout(() => void refetch({ cancelRefetch: false }), 350);
+    }
+    const off = host.state.busyBySession?.listen?.(update);
+    const stop = host.state.awaitingResponse?.listen?.(update);
+    return () => {
+      clearTimeout(timer);
+      off?.();
+      stop?.();
+    };
+  }, [connection, refetch]);
   const people = recentProfiles(data.data || []).map((p) => {
+    p.sessions = p.sessions.map((s) =>
+      projectQueue(s, p.name, settings.dismissed, now),
+    );
     const folders = buckets(p, t.none),
       session = destination(p, settings.last[key(p.name)]),
       project = folders.find((f) => f.items.includes(session))?.name;
@@ -244,7 +266,7 @@ function App({ service, page = false }) {
     }
   }, [connection]);
   const assigned = people.find((p) => p.name === target?.profile);
-  const now = Date.now();
+
   const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
   const flip = (k, byDefault) =>
     save({ folds: { ...settings.folds, [k]: !fold(k, byDefault) } });
@@ -298,6 +320,17 @@ function App({ service, page = false }) {
       : [...settings.pins, k];
     save({ pins });
   };
+  function acknowledge(profile, s, revert = false) {
+    const dismissed = markReply(
+      prefs.get().dismissed,
+      profile,
+      s,
+      Date.now(),
+      revert,
+    );
+    save({ dismissed });
+    setUndo(revert ? null : { profile, s: { id: s.id, turn: s.turn } });
+  }
   function chat(p, s, flat = false) {
     const k = key(p.name, s.id),
       pinned = settings.pins.includes(k),
@@ -321,14 +354,24 @@ function App({ service, page = false }) {
           {s.unread && <span className="number">●</span>}
           {s.status !== "idle" ? (
             <Mark t={t} state={s.status} />
-          ) : queue(s, now) === "waiting" ? (
+          ) : s.queue === "waiting" ? (
             <span className="waiting" title={t.reply}>
               ↩
             </span>
-          ) : queue(s, now) === "busy" ? (
+          ) : s.queue === "busy" ? (
             <Mark t={t} state="busy" />
           ) : null}
         </button>
+        {s.status === "idle" && (s.queue === "waiting" || s.dismissed) && (
+          <button
+            className="read-reply"
+            aria-label={s.dismissed ? t.restore : t.dismiss}
+            title={s.dismissed ? t.restore : t.dismiss}
+            onClick={() => acknowledge(p.name, s, s.dismissed)}
+          >
+            {s.dismissed ? "↶" : "✓"}
+          </button>
+        )}
         <button
           aria-pressed={pinned}
           title={pinned ? t.unpin : t.pin}
@@ -472,12 +515,29 @@ function App({ service, page = false }) {
     );
   }
   const flat = recentSessions(people);
+  const deadline = flat.reduce((at, { s }) => {
+    const end = dueAt(s);
+    return end > now ? Math.min(at, end) : at;
+  }, Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    const timer = setTimeout(
+      () => tick((x) => x + 1),
+      Math.max(1, deadline - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [deadline]);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), 7000);
+    return () => clearTimeout(timer);
+  }, [undo]);
   const lists = {
     pinned: flat.filter(({ p, s }) =>
       settings.pins.includes(key(p.name, s.id)),
     ),
-    running: flat.filter(({ s }) => queue(s, now) === "busy"),
-    waiting: flat.filter(({ s }) => queue(s, now) === "waiting"),
+    running: flat.filter(({ s }) => s.queue === "busy"),
+    waiting: flat.filter(({ s }) => s.queue === "waiting"),
   };
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) =>
@@ -704,6 +764,22 @@ function App({ service, page = false }) {
         </div>
       )}
       {(!page || target) && connection === "local" && actions}
+      {undo && (
+        <div className="line note" role="status">
+          {t.read}
+          <button
+            className="end accent"
+            onClick={() => acknowledge(undo.profile, undo.s, true)}
+          >
+            {t.undo}
+          </button>
+        </div>
+      )}
+      {people.some((p) => p.failed) && (
+        <small className="note" role="status">
+          {t.incomplete}
+        </small>
+      )}
       {problem && (
         <div className="note error" role="alert">
           {t.failed}
@@ -775,6 +851,7 @@ export default {
       last: {},
       folds: {},
       pins: [],
+      dismissed: {},
       ...ctx.storage.get("settings"),
     });
     const scoped = {

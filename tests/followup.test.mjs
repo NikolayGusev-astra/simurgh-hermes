@@ -1,6 +1,58 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { tracker, queue } from "../src/followup.mjs";
+import { markReply, projectQueue, dueAt } from "../src/followup.mjs";
+test("read applies to a single reply across reload; another profile or next reply stays visible", async () => {
+  const s = { ...(await fixture().get(base)), id: "s", unread: true };
+  const saved = JSON.parse(JSON.stringify(markReply({}, "work", s, base)));
+  assert.equal(projectQueue(s, "work", saved, base).queue, "idle");
+  assert.equal(projectQueue(s, "work", saved, base).unread, false);
+  assert.equal(projectQueue(s, "home", saved, base).queue, "waiting");
+  assert.equal(
+    projectQueue(
+      { ...s, turn: { ...s.turn, at: base + 1 } },
+      "work",
+      saved,
+      base + 1,
+    ).queue,
+    "waiting",
+  );
+  assert.equal(
+    projectQueue({ ...s, status: "waiting" }, "work", saved, base).queue,
+    "waiting",
+  );
+  assert.equal(
+    projectQueue({ ...s, status: "busy" }, "work", saved, base).queue,
+    "busy",
+  );
+  assert.deepEqual(markReply(saved, "work", s, base, true), {});
+});
+test("explicit approvals cannot be dismissed; TTL and stale user messages expire on time", async () => {
+  const s = { ...(await fixture().get(base)), id: "s" };
+  assert.deepEqual(markReply({}, "p", { ...s, status: "waiting" }, base), {});
+  assert.equal(dueAt(s), base + 48 * hour);
+  assert.equal(queue(s, dueAt(s)), "idle");
+  assert.equal(
+    queue({ ...s, turn: { role: "user", at: base } }, base + hour),
+    "idle",
+  );
+  assert.equal(queue({ ...s, status: "busy" }, base + 48 * hour), "busy");
+  assert.deepEqual(markReply({}, "p", s, base + 48 * hour), {});
+});
+test("same timestamp, different row is a new reminder", () => {
+  const s = {
+    id: "same",
+    status: "idle",
+    turn: { role: "assistant", at: base, id: "a" },
+  };
+  const marks = markReply({}, "work", s, base);
+  assert.equal(
+    projectQueue({ ...s, turn: { ...s.turn, id: "b" } }, "work", marks, base)
+      .queue,
+    "waiting",
+  );
+});
+
 const base = 1800000000000,
   hour = 3600000;
 function fixture() {
