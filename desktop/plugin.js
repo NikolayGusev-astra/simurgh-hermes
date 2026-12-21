@@ -135,7 +135,8 @@ function adapter(host2) {
         );
         return {
           id: row.id,
-          title: typeof row.title === "string" ? row.title : "",
+          // Match Desktop sessionTitle. Leave the final placeholder to the locale.
+          title: typeof row.title === "string" && row.title.trim() || typeof row.preview === "string" && row.preview.trim() || "",
           projectId: projectOf(row),
           status: states[rank2] === "idle" && row.end_reason === "error" ? "error" : states[rank2],
           unread: row.unread === true,

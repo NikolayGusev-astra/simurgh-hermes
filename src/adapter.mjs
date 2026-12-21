@@ -159,7 +159,11 @@ export function adapter(host) {
         );
         return {
           id: row.id,
-          title: typeof row.title === "string" ? row.title : "",
+          // Match Desktop sessionTitle. Leave the final placeholder to the locale.
+          title:
+            (typeof row.title === "string" && row.title.trim()) ||
+            (typeof row.preview === "string" && row.preview.trim()) ||
+            "",
           projectId: projectOf(row),
           status:
             states[rank] === "idle" && row.end_reason === "error"

@@ -84,6 +84,23 @@ function fixture() {
   };
 }
 
+test("Desktop title precedence: explicit name, preview, then untitled", async () => {
+  const { api, page } = fixture();
+  page.sessions = [
+    { title: "  Named chat  ", preview: "not the title" },
+    { title: null, preview: "  История проекта  " },
+    { title: "   ", preview: "Fallback" },
+    { preview: "مراجعة" },
+    { title: null, preview: "  " },
+    { title: {}, preview: null },
+  ].map((row, i) => ({ ...row, profile: "worker", id: `session-${i}` }));
+  const { sessions } = await api.snapshot("work");
+  assert.deepEqual(
+    sessions.map((s) => s.title),
+    ["Named chat", "История проекта", "Fallback", "مراجعة", "", ""],
+  );
+});
+
 test("route names and projected metadata only; waiting follows lineage", async () => {
   const { api } = fixture();
   assert.deepEqual(await api.profiles(), ["default", "work"]);
@@ -116,6 +133,7 @@ test("longest folder, explicit membership and detachment; recent is not busy", a
       project_id: "",
       cwd: "/demo",
       is_active: true,
+      title: "Explicit name",
       preview: "ignored",
     },
     { profile: "worker", id: "b", project_id: "p", cwd: "/demo/sub" },
@@ -138,7 +156,8 @@ test("longest folder, explicit membership and detachment; recent is not busy", a
     ],
   );
   assert.equal(sessions[1].unread, false);
-  assert.notEqual(sessions[1].title, "ignored");
+  assert.equal(sessions[1].title, "Explicit name");
+  assert.equal(Object.hasOwn(sessions[1], "preview"), false);
 });
 
 test("open validates membership, ungrouped draft uses explicit route", async () => {
