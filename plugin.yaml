@@ -1,0 +1,10 @@
+name: simurgh
+label: Simurgh
+version: "0.1.0"
+author: NikolayGusev-astra
+homepage: https://github.com/NikolayGusev-astra/simurgh-hermes
+description: >
+  Local multi-profile navigation for Hermes Desktop. Browse projects and sessions,
+  pin chats, and see agent activity in a 30-feather overview. English, Russian,
+  Arabic and Persian, with RTL support. No agent hooks, tools or telemetry.
+tags: [desktop, profiles, sessions, productivity]

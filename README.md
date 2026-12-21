@@ -1,0 +1,39 @@
+# Simurgh for Hermes
+
+[English](README.md) · [Русский](README.ru.md) · [العربية](README.ar.md) · [فارسی](README.fa.md)
+
+A local profile explorer for Hermes Desktop. One tree for profiles, projects and sessions; one feathered map for the team. No other profile names or chats are built into the plugin.
+
+## Install
+
+Use a local Hermes Desktop with the profile-aware Plugin SDK. Install the repository, enable Simurgh in Plugins and open the Simurgh tab in the left dock. If Desktop was already running, use **Reload desktop plugins** from the command palette. Do not mix the repository install with a manual copy.
+
+```sh
+hermes plugins install NikolayGusev-astra/simurgh-hermes --enable
+```
+
+## Using the panel
+
+- Click a profile to return to the last known chat, or use the arrow to inspect its projects. Use **+** for a project or **New session** to choose one. Hermes owns the chat and its draft.
+- Search titles or project names. Stars are personal Simurgh shortcuts. Open Overview to explore the thirty feathers; hover or focus one to check the destination. Use Enter to open. Large teams are paginated.
+- Expand a profile for Inbox, Artifacts and Cron. Confirm a schedule change only after checking the profile and job. The refresh button retries failed reads.
+- Settings: Native follows the app's colors. Simurgh and SIGNAL are optional palettes. Automatic language resolution uses Hermes, then the OS, then English. Arabic and Persian mirror the panel.
+
+## Privacy and removal
+
+For trusted local profiles on the same machine only. Opening this panel requests metadata across profiles; session titles and job names may be sensitive. No analytics, cloud service, external fonts or model calls. Preferences and IDs are kept in plugin storage. Disable Simurgh in Plugins to return to the native list. No core patch. Future SDK changes can require a new version.
+
+## Development
+
+Node 22+, `npm ci`, `npm test`, `npm run build`. Only development uses npm. The shipped entry point uses React and the SDK supplied by Desktop. MIT; independent community project.
+
+## Scope of the first release
+
+Tested with the local Desktop SDK shipped with Hermes Agent 1.0.8 on macOS. This is a dockable tab, not a patch to the native sidebar. Compact mode changes the contents, not the dock width. The plugin does not change the app's global direction. Only routes reported as local are eligible.
+
+While mounted, the roster refreshes every 20 seconds via the host query client. This may wake local profile workers. Up to 500 stored sessions per profile; activity is matched to stored session IDs, not inferred from messages. Projects need a resolvable workspace to start a project chat. The inbox lists up to 200 runs. On demand only, Artifacts inspects the last 80 transcript rows of each of up to 20 recent stored chats for explicit media deliveries. Use the source chat for previews. This is not a full file index. No automatic job changes: Cron pause/resume requires confirmation and checks the result. No shell, external services, credentials or background daemon. The plugin uses Desktop SDK panes, routes, navigation, profile RPC, session APIs, locale and plugin storage.
+
+Screenshots below use the shipped UI with **example data**, not a user's history.
+
+![Profile tree and overview](docs/overview.png)
+![Arabic and SIGNAL](docs/rtl.png)

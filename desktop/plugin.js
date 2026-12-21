@@ -1,0 +1,1428 @@
+// src/main.jsx
+import { useEffect, useState as useState2, useRef } from "react";
+import {
+  host,
+  useValue,
+  atom,
+  useI18n,
+  useQuery,
+  ROUTES_AREA,
+  SIDEBAR_NAV_AREA,
+  PALETTE_AREA
+} from "@hermes/plugin-sdk";
+
+// src/adapter.mjs
+function adapter(host2) {
+  const pinned = /* @__PURE__ */ new Map();
+  const valid = (value) => typeof value === "string" && value.trim() === value && value.length > 0;
+  const usable = (name) => valid(name) && name !== "all";
+  async function inventory() {
+    const routes = /* @__PURE__ */ new Map();
+    for (const route of await host2.profileRoutes()) {
+      const { connectionId, profile, targetProfile, mode } = route;
+      if (!usable(profile)) continue;
+      const identity = JSON.stringify([connectionId, targetProfile, mode]);
+      if (routes.has(profile) || !valid(connectionId) || !usable(targetProfile) || !["local", "remote"].includes(mode) || pinned.has(profile) && pinned.get(profile) !== identity) {
+        routes.set(profile, null);
+      } else {
+        routes.set(profile, { ...route });
+      }
+    }
+    for (const [name, route] of routes) {
+      if (!route) routes.delete(name);
+      else
+        pinned.set(
+          name,
+          JSON.stringify([route.connectionId, route.targetProfile, route.mode])
+        );
+    }
+    return routes;
+  }
+  async function resolve(profile) {
+    const route = (await inventory()).get(profile);
+    if (!route) throw new Error("Missing, changed or ambiguous profile route");
+    return route;
+  }
+  async function persisted(route) {
+    const profile = route.targetProfile;
+    const page = await host2.listPersistedSessions(route, {
+      profile,
+      limit: 500
+    });
+    if (page.errors?.length || !Array.isArray(page.sessions) || page.sessions.some((row) => row.profile !== profile || !valid(row.id))) {
+      throw new Error("Cannot verify session ownership");
+    }
+    return page.sessions.filter((row) => !row.archived && !row.hidden);
+  }
+  function rpc(route, method, params = {}) {
+    return host2.requestProfile(route, method, {
+      ...params,
+      profile: route.targetProfile
+    });
+  }
+  async function catalog(route) {
+    const { projects } = await rpc(route, "projects.list");
+    return projects.filter(
+      (p) => !p.archived && valid(p.id) && typeof p.name === "string"
+    );
+  }
+  function segments(path2) {
+    if (!valid(path2)) return [];
+    const normalized = path2.normalize("NFC").replaceAll("\\", "/");
+    return (/^(?:[a-z]:\/|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized).split("/").filter(Boolean);
+  }
+  function membership(projects) {
+    const ids = new Set(projects.map((p) => p.id));
+    const roots = projects.flatMap(
+      (p) => (p.folders ?? []).map((f) => ({ id: p.id, parts: segments(f.path) }))
+    );
+    return (row) => {
+      if (row.project_id === "") return null;
+      if (ids.has(row.project_id)) return row.project_id;
+      let depth = 0, owner = null;
+      for (const path2 of [row.cwd, row.git_repo_root]) {
+        const parts = segments(path2);
+        for (const root of roots) {
+          if (root.parts.length > depth && root.parts.every((part, i) => parts[i] === part)) {
+            depth = root.parts.length;
+            owner = root.id;
+          }
+        }
+      }
+      return owner;
+    };
+  }
+  async function snapshot(profile) {
+    const route = await resolve(profile);
+    const [projects, rows, live] = await Promise.all([
+      catalog(route),
+      persisted(route),
+      rpc(route, "session.active_list")
+    ]);
+    const projectOf = membership(projects);
+    const activity2 = /* @__PURE__ */ new Map();
+    const states = ["idle", "busy", "error", "waiting"];
+    function priority(item) {
+      if (item.status === "waiting" || item.status === "needs-input") return 3;
+      if (item.status === "error") return 2;
+      if (item.status === "working" || item.status === "starting" || busy[item.id] === true)
+        return 1;
+      return 0;
+    }
+    const busy = host2.state?.busyBySession?.get() ?? {};
+    for (const item of live.sessions) {
+      if (!valid(item.session_key) || item.profile != null && item.profile !== route.targetProfile)
+        continue;
+      const rank2 = priority(item);
+      activity2.set(
+        item.session_key,
+        Math.max(rank2, activity2.get(item.session_key) ?? 0)
+      );
+    }
+    return {
+      projects: projects.map(({ id: id2, name }) => ({ id: id2, name })),
+      sessions: rows.map((row) => {
+        const keys = [
+          row.id,
+          row._lineage_root_id,
+          ...row._lineage_ids ?? []
+        ];
+        const rank2 = keys.reduce(
+          (best, key2) => Math.max(best, activity2.get(key2) ?? 0),
+          row.scheduler_owned ? 1 : 0
+        );
+        return {
+          id: row.id,
+          title: typeof row.title === "string" ? row.title : "",
+          projectId: projectOf(row),
+          status: states[rank2] === "idle" && row.end_reason === "error" ? "error" : states[rank2],
+          unread: row.unread === true,
+          updated: row.last_active || row.started_at || 0
+        };
+      })
+    };
+  }
+  async function open(profile, id2) {
+    const route = await resolve(profile);
+    if (!(await persisted(route)).some((row) => row.id === id2))
+      throw new Error("Session not found in profile");
+    await host2.openSession(id2, { route, awaitHydration: true });
+  }
+  async function create(profile, projectId) {
+    const route = await resolve(profile);
+    if (projectId === null) return host2.newChat(route);
+    const projects = await catalog(route);
+    const project = projects.find((p) => p.id === projectId);
+    const folders = project?.folders ?? [];
+    const cwd = project?.primary_path || folders.find((f) => f.is_primary)?.path || folders[0]?.path;
+    if (!valid(cwd) || membership(projects)({ cwd }) !== projectId)
+      throw new Error("No unambiguous project workspace");
+    const release = await host2.retainProfile(route, {
+      spawnPriority: "foreground"
+    });
+    try {
+      const result = await rpc(route, "session.create", {
+        source: "desktop",
+        cwd,
+        cwd_explicit: true
+      });
+      if (!valid(result.stored_session_id) || result.info?.profile_name !== route.targetProfile || result.info.cwd !== cwd) {
+        throw new Error("Cannot verify created session owner or workspace");
+      }
+      await host2.openSession(result.stored_session_id, {
+        route,
+        awaitHydration: true
+      });
+    } finally {
+      release();
+    }
+  }
+  return {
+    profiles: async () => [...(await inventory()).keys()],
+    snapshot,
+    open,
+    create
+  };
+}
+
+// src/resources.mjs
+function resources(host2) {
+  const valid = (value) => typeof value === "string" && value.length > 0 && value.trim() === value;
+  const text = (value) => typeof value === "string" ? value : "";
+  function check(ok, message) {
+    if (!ok) throw new Error(message);
+  }
+  async function resolve(profile) {
+    check(
+      typeof host2?.profileRoutes === "function" && typeof host2.requestProfile === "function",
+      "Profile routing unavailable"
+    );
+    const named = typeof profile === "string";
+    const name = named ? profile : profile?.profile;
+    check(valid(name), "Missing profile");
+    const routes = await host2.profileRoutes();
+    const matches = routes.filter(
+      (r2) => r2.profile === name && (named || r2.connectionId === profile.connectionId)
+    );
+    const r = matches[0];
+    check(
+      matches.length === 1 && valid(r.connectionId) && valid(r.targetProfile) && ["local", "remote"].includes(r.mode) && (named || r.targetProfile === profile.targetProfile && r.mode === profile.mode),
+      "Missing, changed or ambiguous profile route"
+    );
+    return { ...r };
+  }
+  async function rpc(route, method, params) {
+    const result = await host2.requestProfile(route, method, {
+      ...params,
+      profile: route.targetProfile
+    });
+    check(
+      result && !result.error && result.success !== false,
+      `${method} failed`
+    );
+    return result;
+  }
+  function cronItem(job) {
+    check(valid(job?.job_id) && job.job_id !== "unknown", "Missing cron ID");
+    const item = {
+      id: job.job_id,
+      title: text(job.name) || job.job_id,
+      detail: [job.schedule, job.state, job.next_run_at].map(text).filter(Boolean).join(" \xB7 ")
+    };
+    if (job.state === "paused" && job.enabled === false) item.paused = true;
+    if (job.state === "scheduled" && job.enabled === true) item.paused = false;
+    return item;
+  }
+  async function jobs(route) {
+    const result = await rpc(route, "cron.manage", {
+      action: "list",
+      include_disabled: true
+    });
+    check(
+      result.success === true && result.scoped === route.targetProfile && Array.isArray(result.jobs) && result.count === result.jobs.length,
+      "Unverified cron scope or incomplete list"
+    );
+    return result.jobs.map(cronItem);
+  }
+  function unique(rows, id2) {
+    const matches = rows.filter((row) => row.id === id2);
+    check(matches.length === 1, "Missing or ambiguous resource");
+    return matches[0];
+  }
+  async function toggle(profile, id2, paused) {
+    check(valid(id2) && typeof paused === "boolean", "Invalid cron target");
+    const route = await resolve(profile);
+    const before = await jobs(route);
+    const item = unique(before, id2);
+    check(typeof item.paused === "boolean", "Unsupported cron state");
+    if (item.paused === paused) return item;
+    check(
+      !before.some(
+        (j) => j.id !== id2 && j.title.toLowerCase() === id2.toLowerCase()
+      ),
+      "Ambiguous cron reference"
+    );
+    const receipt = await rpc(await resolve(route), "cron.manage", {
+      action: paused ? "pause" : "resume",
+      name: id2
+    });
+    const after = unique(await jobs(await resolve(route)), id2);
+    check(
+      receipt.success === true && receipt.job?.job_id === id2 && cronItem(receipt.job).paused === paused && after.paused === paused,
+      "Cron change not verified"
+    );
+    return after;
+  }
+  async function inbox(route) {
+    const { items } = await rpc(route, "inbox.list", { limit: 200 });
+    check(Array.isArray(items), "Invalid Inbox list");
+    return items.map((row) => {
+      const id2 = row?.session_id;
+      check(valid(id2), "Missing Inbox session");
+      return {
+        id: id2,
+        sessionId: id2,
+        title: text(row.job_name) || id2,
+        preview: text(row.preview),
+        detail: row.running ? "Running" : row.unread ? "Unread" : "Read"
+      };
+    });
+  }
+  async function deliveries(route, sessionId) {
+    check(valid(sessionId), "Missing artifact session");
+    const page = await rpc(route, "session.transcript", {
+      session_id: sessionId,
+      order: "latest",
+      limit: 80,
+      inline_images: false
+    });
+    check(
+      // No cursor is supplied. A reset is a fresh first page, not an ownership mismatch.
+      page.session_id === sessionId && Array.isArray(page.rows),
+      "Unverified transcript"
+    );
+    const found = /* @__PURE__ */ new Map();
+    for (const row of page.rows) {
+      if (row.truncated || !["assistant", "tool"].includes(row.role)) continue;
+      const tags = /^[ \t]*MEDIA:[ \t]*([^\r\n]+)|\]\(#media:([^\s)]+)\)/gm;
+      for (const [, raw, encoded] of text(row.text).matchAll(tags)) {
+        let path2;
+        try {
+          path2 = raw ? raw.trim() : decodeURIComponent(encoded);
+        } catch {
+          continue;
+        }
+        if (!valid(path2) || /[\x00-\x1f]/.test(path2)) continue;
+        const id2 = JSON.stringify([sessionId, path2]);
+        found.set(id2, {
+          id: id2,
+          sessionId,
+          title: path2.split(/[\\/]/).pop() || path2,
+          detail: path2
+        });
+      }
+    }
+    return [...found.values()];
+  }
+  async function list(profile, kind) {
+    check(
+      ["inbox", "artifacts", "cron"].includes(kind),
+      "Unsupported resource"
+    );
+    const route = await resolve(profile);
+    if (kind === "cron") return jobs(route);
+    if (kind === "inbox") return inbox(route);
+    const page = await rpc(route, "session.list", {
+      scope: "stored",
+      limit: 20
+    });
+    check(
+      page.scope === "stored" && Array.isArray(page.sessions),
+      "Stored sessions unavailable"
+    );
+    const items = [];
+    for (let i = 0; i < Math.min(20, page.sessions.length); i += 4) {
+      const batch = page.sessions.slice(i, i + 4);
+      items.push(
+        ...(await Promise.all(batch.map((s) => deliveries(route, s.session_id)))).flat()
+      );
+    }
+    return items;
+  }
+  async function reveal(profile, kind, item) {
+    check(
+      ["inbox", "artifacts"].includes(kind) && typeof host2?.openSession === "function",
+      "Scoped reveal unsupported"
+    );
+    check(valid(item?.id) && valid(item.sessionId), "Invalid reveal target");
+    const route = await resolve(profile);
+    const rows = kind === "inbox" ? await inbox(route) : await deliveries(route, item.sessionId);
+    const target = unique(rows, item.id);
+    check(target.sessionId === item.sessionId, "Session mismatch");
+    await host2.openSession(target.sessionId, { route: await resolve(route) });
+  }
+  return { list, toggle, reveal };
+}
+
+// src/strings.mjs
+var strings = {
+  ru: {
+    read: "\u041F\u0440\u043E\u0447\u0438\u0442\u0430\u043D\u043E",
+    unread: "\u041D\u0435\u043F\u0440\u043E\u0447\u0438\u0442\u0430\u043D\u043E",
+    name: "\u0421\u0438\u043C\u0443\u0440\u0433",
+    search: "\u041F\u0440\u043E\u0444\u0438\u043B\u0438, \u043F\u0440\u043E\u0435\u043A\u0442\u044B, \u0441\u0435\u0430\u043D\u0441\u044B",
+    pinned: "\u0417\u0430\u043A\u0440\u0435\u043F\u043B\u0451\u043D\u043D\u044B\u0435",
+    running: "\u0412 \u0440\u0430\u0431\u043E\u0442\u0435",
+    waiting: "\u0416\u0434\u0443\u0442 \u043C\u0435\u043D\u044F",
+    all: "\u0412\u0441\u0435 \u043F\u0440\u043E\u0444\u0438\u043B\u0438",
+    collapse: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u0432\u0441\u0435",
+    expand: "\u0420\u0430\u0437\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u0432\u0441\u0435",
+    overview: "\u041E\u0431\u0437\u043E\u0440",
+    shrink: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C \u043F\u0430\u043D\u0435\u043B\u044C",
+    grow: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043F\u0430\u043D\u0435\u043B\u044C",
+    idle: "\u0421\u0432\u043E\u0431\u043E\u0434\u0435\u043D",
+    busy: "\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442",
+    needs: "\u0416\u0434\u0451\u0442 \u043E\u0442\u0432\u0435\u0442\u0430",
+    error: "\u041E\u0448\u0438\u0431\u043A\u0430",
+    motto: "\u041C\u043D\u043E\u0433\u043E \u0430\u0433\u0435\u043D\u0442\u043E\u0432. \u041E\u0434\u0438\u043D \u0440\u0430\u0437\u0443\u043C.",
+    create: "\u041D\u043E\u0432\u044B\u0439 \u0441\u0435\u0430\u043D\u0441",
+    pin: "\u0417\u0430\u043A\u0440\u0435\u043F\u0438\u0442\u044C",
+    unpin: "\u041E\u0442\u043A\u0440\u0435\u043F\u0438\u0442\u044C",
+    empty: "\u041D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u043E",
+    none: "\u0411\u0435\u0437 \u043F\u0440\u043E\u0435\u043A\u0442\u0430",
+    inbox: "\u0412\u0445\u043E\u0434\u044F\u0449\u0438\u0435",
+    artifacts: "\u0410\u0440\u0442\u0435\u0444\u0430\u043A\u0442\u044B",
+    cron: "\u041A\u0440\u043E\u043D",
+    open: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0441\u0435\u0430\u043D\u0441",
+    source: "\u041A \u0438\u0441\u0445\u043E\u0434\u043D\u043E\u043C\u0443 \u0441\u0435\u0430\u043D\u0441\u0443",
+    pause: "\u041F\u0430\u0443\u0437\u0430",
+    resume: "\u0412\u043E\u0437\u043E\u0431\u043D\u043E\u0432\u0438\u0442\u044C",
+    project: "\u041F\u0440\u043E\u0435\u043A\u0442",
+    session: "\u0421\u0435\u0430\u043D\u0441",
+    refresh: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C",
+    loading: "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430\u2026",
+    failed: "\u0414\u0430\u043D\u043D\u044B\u0435 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u044B",
+    retry: "\u041F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u044C",
+    view: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C",
+    more: "\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0435\u0449\u0451",
+    question: "\u0417\u0430\u0444\u0438\u043A\u0441\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435 \u0440\u0430\u0441\u043F\u0438\u0441\u0430\u043D\u0438\u044F?",
+    cancel: "\u041E\u0442\u043C\u0435\u043D\u0430",
+    confirm: "\u041F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C",
+    local: "\u0422\u043E\u043B\u044C\u043A\u043E \u043B\u043E\u043A\u0430\u043B\u044C\u043D\u044B\u0439 Hermes",
+    language: "\u042F\u0437\u044B\u043A",
+    theme: "\u0422\u0435\u043C\u0430",
+    auto: "\u0410\u0432\u0442\u043E",
+    hint: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u043F\u0435\u0440\u043E \u0434\u043B\u044F \u043F\u0435\u0440\u0435\u0445\u043E\u0434\u0430 \u043A \u0441\u0435\u0430\u043D\u0441\u0443",
+    hide: "\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C",
+    profiles: "\u041F\u0440\u043E\u0444\u0438\u043B\u0438",
+    paused: "\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u043E",
+    noSessions: "\u041D\u0435\u0442 \u0441\u0435\u0430\u043D\u0441\u043E\u0432",
+    sessions: "\u0421\u0435\u0430\u043D\u0441\u044B",
+    unsupported: "\u041D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E \u0432 \u044D\u0442\u043E\u0439 \u0432\u0435\u0440\u0441\u0438\u0438 Hermes",
+    projects: "\u0412\u0441\u0435 \u043F\u0440\u043E\u0435\u043A\u0442\u044B",
+    back: "\u041D\u0430\u0437\u0430\u0434",
+    controls: "\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435",
+    untitled: "\u0411\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F"
+  },
+  en: {
+    read: "Read",
+    unread: "Unread",
+    name: "Simurgh",
+    search: "Profiles, projects, sessions",
+    pinned: "Pinned",
+    running: "Running",
+    waiting: "Needs me",
+    all: "All profiles",
+    collapse: "Collapse all",
+    expand: "Expand all",
+    overview: "Overview",
+    shrink: "Collapse sidebar",
+    grow: "Open sidebar",
+    idle: "Idle",
+    busy: "Running",
+    needs: "Needs input",
+    error: "Error",
+    motto: "Many agents. One intelligence.",
+    create: "New session",
+    pin: "Pin",
+    unpin: "Unpin",
+    empty: "No results",
+    none: "No project",
+    inbox: "Inbox",
+    artifacts: "Artifacts",
+    cron: "Cron",
+    open: "Open session",
+    source: "Source session",
+    pause: "Pause",
+    resume: "Resume",
+    project: "Project",
+    session: "Session",
+    refresh: "Refresh",
+    loading: "Loading\u2026",
+    failed: "Data unavailable",
+    retry: "Retry",
+    view: "Open",
+    more: "Show more",
+    question: "Apply this schedule change?",
+    cancel: "Cancel",
+    confirm: "Confirm",
+    local: "Local Hermes only",
+    language: "Language",
+    theme: "Theme",
+    auto: "Auto",
+    hint: "Select a feather to open a session",
+    hide: "Collapse",
+    profiles: "Profiles",
+    paused: "Paused",
+    noSessions: "No sessions",
+    sessions: "Sessions",
+    unsupported: "Unavailable in this Hermes version",
+    projects: "All projects",
+    back: "Back",
+    controls: "Controls",
+    untitled: "Untitled"
+  },
+  ar: {
+    read: "\u0645\u0642\u0631\u0648\u0621",
+    unread: "\u063A\u064A\u0631 \u0645\u0642\u0631\u0648\u0621",
+    name: "\u0627\u0644\u0633\u064A\u0645\u0631\u063A",
+    search: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0634\u062E\u0635\u064A\u0629 \u0648\u0627\u0644\u0645\u0634\u0627\u0631\u064A\u0639 \u0648\u0627\u0644\u062C\u0644\u0633\u0627\u062A",
+    pinned: "\u0627\u0644\u0645\u062B\u0628\u0651\u062A\u0629",
+    running: "\u0642\u064A\u062F \u0627\u0644\u062A\u0646\u0641\u064A\u0630",
+    waiting: "\u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0631\u062F\u0651\u064A",
+    all: "\u0643\u0644 \u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0634\u062E\u0635\u064A\u0629",
+    collapse: "\u0637\u064A\u0651 \u0627\u0644\u0643\u0644",
+    expand: "\u062A\u0648\u0633\u064A\u0639 \u0627\u0644\u0643\u0644",
+    overview: "\u0646\u0638\u0631\u0629 \u0639\u0627\u0645\u0629",
+    shrink: "\u0637\u064A\u0651 \u0627\u0644\u0642\u0627\u0626\u0645\u0629",
+    grow: "\u0641\u062A\u062D \u0627\u0644\u0642\u0627\u0626\u0645\u0629",
+    idle: "\u0645\u062A\u0627\u062D",
+    busy: "\u064A\u0639\u0645\u0644",
+    needs: "\u064A\u0646\u062A\u0638\u0631 \u0627\u0644\u0631\u062F",
+    error: "\u062E\u0637\u0623",
+    motto: "\u0648\u0643\u0644\u0627\u0621 \u0643\u062B\u0631. \u0639\u0642\u0644 \u0648\u0627\u062D\u062F.",
+    create: "\u062C\u0644\u0633\u0629 \u062C\u062F\u064A\u062F\u0629",
+    pin: "\u062A\u062B\u0628\u064A\u062A",
+    unpin: "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u062A\u062B\u0628\u064A\u062A",
+    empty: "\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u062A\u0627\u0626\u062C",
+    none: "\u0628\u0644\u0627 \u0645\u0634\u0631\u0648\u0639",
+    inbox: "\u0627\u0644\u0648\u0627\u0631\u062F",
+    artifacts: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A",
+    cron: "\u0627\u0644\u062C\u062F\u0648\u0644\u0629",
+    open: "\u0641\u062A\u062D \u0627\u0644\u062C\u0644\u0633\u0629",
+    source: "\u0627\u0644\u062C\u0644\u0633\u0629 \u0627\u0644\u0623\u0635\u0644\u064A\u0629",
+    pause: "\u0625\u064A\u0642\u0627\u0641 \u0645\u0624\u0642\u062A",
+    resume: "\u0627\u0633\u062A\u0626\u0646\u0627\u0641",
+    project: "\u0627\u0644\u0645\u0634\u0631\u0648\u0639",
+    session: "\u0627\u0644\u062C\u0644\u0633\u0629",
+    refresh: "\u062A\u062D\u062F\u064A\u062B",
+    loading: "\u062C\u0627\u0631\u064D \u0627\u0644\u062A\u062D\u0645\u064A\u0644\u2026",
+    failed: "\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629",
+    retry: "\u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629",
+    view: "\u0641\u062A\u062D",
+    more: "\u0639\u0631\u0636 \u0627\u0644\u0645\u0632\u064A\u062F",
+    question: "\u0647\u0644 \u062A\u0631\u064A\u062F \u062A\u0637\u0628\u064A\u0642 \u062A\u063A\u064A\u064A\u0631 \u0627\u0644\u062C\u062F\u0648\u0644\u061F",
+    cancel: "\u0625\u0644\u063A\u0627\u0621",
+    confirm: "\u062A\u0623\u0643\u064A\u062F",
+    local: "\u064A\u062A\u0637\u0644\u0628 \u0627\u062A\u0635\u0627\u0644\u064B\u0627 \u0645\u062D\u0644\u064A\u064B\u0627",
+    language: "\u0627\u0644\u0644\u063A\u0629",
+    theme: "\u0627\u0644\u0633\u0645\u0629",
+    auto: "\u062A\u0644\u0642\u0627\u0626\u064A",
+    hint: "\u0627\u062E\u062A\u0631 \u0631\u064A\u0634\u0629 \u0644\u0641\u062A\u062D \u0627\u0644\u062C\u0644\u0633\u0629",
+    hide: "\u0637\u064A\u0651",
+    profiles: "\u0627\u0644\u0645\u0644\u0641\u0627\u062A \u0627\u0644\u0634\u062E\u0635\u064A\u0629",
+    paused: "\u0645\u062A\u0648\u0642\u0641 \u0645\u0624\u0642\u062A\u064B\u0627",
+    noSessions: "\u0644\u0627 \u062A\u0648\u062C\u062F \u062C\u0644\u0633\u0627\u062A",
+    sessions: "\u0627\u0644\u062C\u0644\u0633\u0627\u062A",
+    unsupported: "\u063A\u064A\u0631 \u0645\u062A\u0627\u062D \u0641\u064A \u0647\u0630\u0627 \u0627\u0644\u0625\u0635\u062F\u0627\u0631",
+    projects: "\u0643\u0644 \u0627\u0644\u0645\u0634\u0627\u0631\u064A\u0639",
+    back: "\u0631\u062C\u0648\u0639",
+    controls: "\u0627\u0644\u062A\u062D\u0643\u0645",
+    untitled: "\u0628\u0644\u0627 \u0639\u0646\u0648\u0627\u0646"
+  },
+  fa: {
+    read: "\u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u062F\u0647",
+    unread: "\u062E\u0648\u0627\u0646\u062F\u0647 \u0646\u0634\u062F\u0647",
+    name: "\u0633\u06CC\u0645\u0631\u063A",
+    search: "\u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u060C \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627 \u0648 \u0646\u0634\u0633\u062A\u200C\u0647\u0627",
+    pinned: "\u0633\u0646\u062C\u0627\u0642\u200C\u0634\u062F\u0647\u200C\u0647\u0627",
+    running: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627",
+    waiting: "\u0645\u0646\u062A\u0638\u0631 \u067E\u0627\u0633\u062E \u0645\u0646",
+    all: "\u0647\u0645\u0647\u0654 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627",
+    collapse: "\u0628\u0633\u062A\u0646 \u0647\u0645\u0647",
+    expand: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0647\u0645\u0647",
+    overview: "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
+    shrink: "\u062C\u0645\u0639 \u06A9\u0631\u062F\u0646 \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC",
+    grow: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0646\u0648\u0627\u0631 \u06A9\u0646\u0627\u0631\u06CC",
+    idle: "\u0622\u0632\u0627\u062F",
+    busy: "\u062F\u0631 \u062D\u0627\u0644 \u06A9\u0627\u0631",
+    needs: "\u0645\u0646\u062A\u0638\u0631 \u067E\u0627\u0633\u062E",
+    error: "\u062E\u0637\u0627",
+    motto: "\u0639\u0627\u0645\u0644\u200C\u0647\u0627\u06CC \u0628\u0633\u06CC\u0627\u0631\u060C \u06CC\u06A9 \u0630\u0647\u0646.",
+    create: "\u0646\u0634\u0633\u062A \u062C\u062F\u06CC\u062F",
+    pin: "\u0633\u0646\u062C\u0627\u0642 \u06A9\u0631\u062F\u0646",
+    unpin: "\u0628\u0631\u062F\u0627\u0634\u062A\u0646 \u0633\u0646\u062C\u0627\u0642",
+    empty: "\u0646\u062A\u06CC\u062C\u0647\u200C\u0627\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F",
+    none: "\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u0698\u0647",
+    inbox: "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC",
+    artifacts: "\u062E\u0631\u0648\u062C\u06CC\u200C\u0647\u0627",
+    cron: "\u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC",
+    open: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0646\u0634\u0633\u062A",
+    source: "\u0646\u0634\u0633\u062A \u0627\u0635\u0644\u06CC",
+    pause: "\u062A\u0648\u0642\u0641",
+    resume: "\u0627\u062F\u0627\u0645\u0647",
+    project: "\u067E\u0631\u0648\u0698\u0647",
+    session: "\u0646\u0634\u0633\u062A",
+    refresh: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC",
+    loading: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u06CC\u0631\u06CC\u2026",
+    failed: "\u062F\u0627\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A",
+    retry: "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F",
+    view: "\u0628\u0627\u0632 \u06A9\u0631\u062F\u0646",
+    more: "\u0646\u0645\u0627\u06CC\u0634 \u0628\u06CC\u0634\u062A\u0631",
+    question: "\u062A\u063A\u06CC\u06CC\u0631 \u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F",
+    cancel: "\u0627\u0646\u0635\u0631\u0627\u0641",
+    confirm: "\u062A\u0623\u06CC\u06CC\u062F",
+    local: "\u0641\u0642\u0637 \u0647\u0631\u0645\u0633 \u0645\u062D\u0644\u06CC",
+    language: "\u0632\u0628\u0627\u0646",
+    theme: "\u067E\u0648\u0633\u062A\u0647",
+    auto: "\u062E\u0648\u062F\u06A9\u0627\u0631",
+    hint: "\u0628\u0631\u0627\u06CC \u0628\u0627\u0632 \u06A9\u0631\u062F\u0646 \u0646\u0634\u0633\u062A \u06CC\u06A9 \u067E\u0631 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F",
+    hide: "\u062C\u0645\u0639 \u06A9\u0631\u062F\u0646",
+    profiles: "\u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627",
+    paused: "\u0645\u062A\u0648\u0642\u0641 \u0634\u062F\u0647",
+    noSessions: "\u0646\u0634\u0633\u062A\u06CC \u0646\u06CC\u0633\u062A",
+    sessions: "\u0646\u0634\u0633\u062A\u200C\u0647\u0627",
+    unsupported: "\u062F\u0631 \u0627\u06CC\u0646 \u0646\u0633\u062E\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A",
+    projects: "\u0647\u0645\u0647\u0654 \u067E\u0631\u0648\u0698\u0647\u200C\u0647\u0627",
+    back: "\u0628\u0627\u0632\u06AF\u0634\u062A",
+    controls: "\u06A9\u0646\u062A\u0631\u0644\u200C\u0647\u0627",
+    untitled: "\u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646"
+  }
+};
+
+// src/model.mjs
+var key = (...parts) => JSON.stringify(parts);
+var rank = { waiting: 4, error: 3, busy: 2, idle: 1 };
+function destination(data, previous) {
+  const items = data?.sessions || [];
+  return items.find((s) => s.id === previous) || items[0];
+}
+function activity(items) {
+  return items.reduce(
+    (x, s) => rank[s.status] > rank[x] ? s.status : x,
+    "idle"
+  );
+}
+function buckets(data, none) {
+  const all = new Map(
+    data.projects.map((p) => [String(p.id), { ...p, items: [] }])
+  );
+  all.set(null, { id: null, name: none, items: [] });
+  for (const row of data.sessions) {
+    const id2 = row.projectId == null ? null : String(row.projectId);
+    if (!all.has(id2)) all.set(id2, { id: id2, name: id2, items: [], unknown: true });
+    all.get(id2).items.push(row);
+  }
+  return [...all.values()];
+}
+function locale(choice, hermes, system) {
+  for (const v of [choice, hermes, system]) {
+    const k = String(v).split(/[-_]/)[0].toLowerCase();
+    if (["ru", "en", "ar", "fa"].includes(k)) return k;
+  }
+  return "en";
+}
+var feathers = [
+  "M186 146 12 28 72 117 164 161Z",
+  "M161 165 66 125 112 177 155 180Z",
+  "M150 185 103 181 131 203 161 191Z",
+  "M176 145 82 44 175 96 195 140Z",
+  "M184 99 135 40 202 86 205 128Z",
+  "M191 148 169 169 211 205 218 175Z",
+  "M165 172 149 224 188 195Z",
+  "M169 219 187 198 201 213 157 256Z",
+  "M205 211 178 252 211 233 218 218Z",
+  "M216 169 188 134 216 110Z",
+  "M218 185 195 198 216 222Z",
+  "M217 226 185 260 215 250Z",
+  "M216 255 189 277 218 315Z",
+  "M217 100 201 72 218 45Z",
+  "M215 79 183 48 198 81Z"
+];
+
+// src/bird.jsx
+import { useState } from "react";
+import { jsx, jsxs } from "react/jsx-runtime";
+function Mark({ state, t, full = false }) {
+  return /* @__PURE__ */ jsxs("span", { title: t[state], className: "st " + state, children: [
+    { waiting: "\u25C6", busy: "\u25CF", idle: "\u25CB", error: "\u25B2" }[state],
+    full && /* @__PURE__ */ jsxs("span", { className: "extra", children: [
+      " ",
+      t[state]
+    ] })
+  ] });
+}
+function Bird({ people, t, go, mini = false }) {
+  const [hot, set] = useState(null), [bottom, place] = useState(false);
+  const current = people.find((p) => p.name === hot);
+  const slots = [1, 2, 3, 4, 5, 0].map(
+    (n, i) => people[people.length === 6 ? n : i % people.length]
+  );
+  const count = Math.ceil(people.length / 6);
+  const [index, page] = useState(0);
+  const segment = index < count ? index : 0;
+  const shown = people.slice(segment * 6, segment * 6 + 6);
+  const targets = people.length > 6 ? slots.map((_, i) => shown[i % shown.length]) : slots;
+  const svg = /* @__PURE__ */ jsxs(
+    "svg",
+    {
+      viewBox: "0 0 440 326",
+      "aria-hidden": mini || void 0,
+      onMouseLeave: () => set(null),
+      children: [
+        !mini && /* @__PURE__ */ jsxs("g", { opacity: ".21", stroke: "var(--gold)", fill: "none", strokeWidth: ".75", children: [
+          Array.from({ length: 12 }, (_, i) => /* @__PURE__ */ jsx(
+            "path",
+            {
+              transform: `rotate(${i * 30} 220 159)`,
+              d: "M220 8 275 66 220 139 165 66Z M220 3v9"
+            },
+            i
+          )),
+          /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "142" }),
+          /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "151" })
+        ] }),
+        targets.map((p, i) => {
+          const s = p?.status || "idle", msg = p && [p.name, t[s], p.project, p.session?.title || t.create].filter(Boolean).join(" / ");
+          return /* @__PURE__ */ jsx(
+            "g",
+            {
+              transform: i % 2 ? "translate(440 0) scale(-1 1)" : "",
+              fill: {
+                busy: "var(--ok)",
+                waiting: "var(--warn)",
+                error: "var(--bad)",
+                idle: "var(--gold)"
+              }[s],
+              opacity: !mini && current && p !== current ? 0.28 : 1,
+              className: s === "busy" && !current ? "spin" : "",
+              ...!mini && p ? {
+                role: "button",
+                tabIndex: 0,
+                "aria-label": msg,
+                onMouseEnter: () => {
+                  place(i < 2);
+                  set(p.name);
+                },
+                onFocus: () => {
+                  place(i < 2);
+                  set(p.name);
+                },
+                onBlur: () => set(null),
+                onClick: () => go(p),
+                onKeyDown: (e) => {
+                  if (["Enter", " "].includes(e.key)) {
+                    e.preventDefault();
+                    go(p);
+                  }
+                  if (e.key === "Escape") set(null);
+                }
+              } : {},
+              children: feathers.slice(Math.floor(i / 2) * 5, Math.floor(i / 2) * 5 + 5).map((d, j) => /* @__PURE__ */ jsx(
+                "path",
+                {
+                  stroke: "var(--paper)",
+                  strokeWidth: "1.6",
+                  opacity: [1, 0.76, 0.56, 0.85, 0.66][j],
+                  d
+                },
+                j
+              ))
+            },
+            i
+          );
+        }),
+        /* @__PURE__ */ jsx(
+          "path",
+          {
+            pointerEvents: "none",
+            fill: "var(--gold)",
+            stroke: "var(--paper)",
+            strokeWidth: "2",
+            d: "M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
+          }
+        ),
+        /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" })
+      ]
+    }
+  );
+  if (mini) return svg;
+  return /* @__PURE__ */ jsxs("div", { className: "stage", children: [
+    /* @__PURE__ */ jsxs("div", { className: "sky", children: [
+      svg,
+      current && /* @__PURE__ */ jsxs(
+        "div",
+        {
+          role: "tooltip",
+          className: "tip",
+          style: bottom ? { bottom: 0 } : { top: 0 },
+          children: [
+            /* @__PURE__ */ jsxs("div", { className: "line", children: [
+              /* @__PURE__ */ jsx("bdi", { className: "clip accent", children: current.name }),
+              /* @__PURE__ */ jsx(Mark, { state: current.status, t, full: true })
+            ] }),
+            /* @__PURE__ */ jsx("small", { className: "clip", children: current.project }),
+            /* @__PURE__ */ jsx("div", { className: "clip", children: current.session?.title || t.create })
+          ]
+        }
+      )
+    ] }),
+    /* @__PURE__ */ jsx("div", { className: "motto", children: t.motto }),
+    /* @__PURE__ */ jsx("center", { children: /* @__PURE__ */ jsx("small", { children: t.hint }) }),
+    count > 1 && /* @__PURE__ */ jsx("div", { className: "line", children: Array.from({ length: count }, (_, n) => /* @__PURE__ */ jsx(
+      "button",
+      {
+        className: segment === n ? "selected" : "",
+        onClick: () => {
+          page(n);
+          set(null);
+        },
+        children: n + 1
+      },
+      n
+    )) }),
+    /* @__PURE__ */ jsx("div", { className: "roster", children: shown.map((p) => /* @__PURE__ */ jsxs(
+      "button",
+      {
+        className: "line " + (hot === p.name ? "selected" : ""),
+        onMouseEnter: () => set(p.name),
+        onMouseLeave: () => set(null),
+        onClick: () => go(p),
+        title: p.session?.title || t.create,
+        children: [
+          /* @__PURE__ */ jsx("bdi", { className: "clip flex", children: p.name }),
+          /* @__PURE__ */ jsx(Mark, { state: p.status, t, full: true })
+        ]
+      },
+      p.name
+    )) })
+  ] });
+}
+
+// src/style.mjs
+var css = `
+.smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
+.smg[data-theme=simurgh]{--paper:#081a23;--ink:#f1eee1;--muted:#a1b9be;--edge:#24404a;--gold:#ebc488;--ok:#51d8c6;--warn:#ffab4b;--bad:#ff7f71;color-scheme:dark}
+.smg[data-theme=signal]{--paper:#100e0d;--ink:#fff1dd;--muted:#c6ac98;--edge:#53321f;--gold:#f08724;--ok:#5ee39b;--warn:#f2b01e;--bad:#ff5248;--round:1px;color-scheme:dark;font-family:ui-monospace,monospace}
+.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .actions,.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .actions button{font-size:12px;border:1px solid var(--edge);overflow-wrap:anywhere}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:245px){.smg .actions{grid-template-columns:1fr}.smg .logo span,.smg .extra{display:none}.smg .tree{margin-inline-start:4px}}
+`;
+
+// src/main.jsx
+import { Fragment, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+var kinds = ["inbox", "artifacts", "cron", "create"];
+var path = "/simurgh";
+var id = "simurgh";
+var local = () => host.state.connectionId.get() === "local";
+function guard() {
+  if (!local()) throw Error("Local connection required");
+}
+async function read(api) {
+  guard();
+  const names = Array.from(new Set(await api.profiles()));
+  const result = [];
+  let next = 0;
+  async function worker() {
+    while (next < names.length) {
+      const i = next++, name = names[i];
+      guard();
+      try {
+        result[i] = { name, ...await api.snapshot(name) };
+      } catch {
+        result[i] = { name, failed: true, sessions: [], projects: [] };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, names.length) }, worker));
+  guard();
+  return result;
+}
+function Resources({ p, kind, t, client, run, open, create, blocked }) {
+  const [confirm, ask] = useState2(null), [preview, show] = useState2(null);
+  const q = useQuery({
+    queryKey: [id, "items", p.name, kind],
+    enabled: kind !== "create",
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async () => {
+      guard();
+      let rows = await client.list(p.name, kind);
+      guard();
+      return rows;
+    }
+  });
+  if (kind === "create")
+    return /* @__PURE__ */ jsx2(Fragment, { children: p.folders.filter((f) => !f.unknown).map((f) => /* @__PURE__ */ jsxs2(
+      "button",
+      {
+        className: "line full",
+        disabled: blocked || p.failed,
+        onClick: () => create(p, f.id),
+        children: [
+          /* @__PURE__ */ jsx2("span", { className: "accent", children: "\uFF0B" }),
+          /* @__PURE__ */ jsx2("bdi", { children: f.name })
+        ]
+      },
+      key(f.id)
+    )) });
+  if (q.isError)
+    return /* @__PURE__ */ jsxs2("div", { className: "note", children: [
+      t.failed,
+      " ",
+      /* @__PURE__ */ jsx2("button", { onClick: () => q.refetch(), children: t.retry })
+    ] });
+  if (q.isPending) return /* @__PURE__ */ jsx2("div", { className: "note", children: t.loading });
+  return /* @__PURE__ */ jsxs2(Fragment, { children: [
+    /* @__PURE__ */ jsxs2("button", { disabled: q.isFetching, onClick: () => q.refetch(), children: [
+      "\u21BB ",
+      t.refresh
+    ] }),
+    !q.data.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
+    q.data.map((item) => /* @__PURE__ */ jsxs2("div", { className: "panel", children: [
+      /* @__PURE__ */ jsx2("bdi", { children: item.title || item.id }),
+      /* @__PURE__ */ jsx2("div", { children: /* @__PURE__ */ jsx2("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
+      kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx2("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs2(Fragment, { children: [
+        /* @__PURE__ */ jsxs2("p", { children: [
+          t.question,
+          " ",
+          /* @__PURE__ */ jsx2("b", { children: item.paused ? t.resume : t.pause })
+        ] }),
+        /* @__PURE__ */ jsx2(
+          "button",
+          {
+            disabled: blocked,
+            onClick: () => run(async () => {
+              ask(null);
+              await client.toggle(p.name, item.id, !item.paused);
+              await q.refetch({ throwOnError: true });
+            }),
+            children: t.confirm
+          }
+        ),
+        /* @__PURE__ */ jsx2("button", { onClick: () => ask(null), children: t.cancel })
+      ] }) : /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => ask(item), children: item.paused ? t.resume : t.pause }) }) : /* @__PURE__ */ jsxs2("div", { className: "tabs", children: [
+        item.preview && /* @__PURE__ */ jsx2(
+          "button",
+          {
+            onClick: () => show(preview === item.id ? null : item.id),
+            children: t.view
+          }
+        ),
+        item.sessionId && /* @__PURE__ */ jsx2(
+          "button",
+          {
+            onClick: () => run(() => client.reveal(p.name, kind, item)),
+            children: t.source
+          }
+        )
+      ] }),
+      preview === item.id && /* @__PURE__ */ jsx2("pre", { dir: "auto", children: String(item.preview) })
+    ] }, item.id))
+  ] });
+}
+function List({ rows, render, t }) {
+  const [limit, set] = useState2(24);
+  return /* @__PURE__ */ jsxs2(Fragment, { children: [
+    rows.slice(0, limit).map(render),
+    rows.length > limit && /* @__PURE__ */ jsxs2("button", { onClick: () => set(limit + 40), children: [
+      t.more,
+      " \xB7 ",
+      rows.length - limit
+    ] })
+  ] });
+}
+function App({ service, page = false }) {
+  const { prefs, save, api, client } = service, settings = useValue(prefs), focus = useValue(host.state.focusedStoredSessionId), profile = useValue(host.state.focusedSessionProfile), connection = useValue(host.state.connectionId);
+  const lang = locale(settings.language, useI18n().locale, navigator.language), t = strings[lang], rtl = ["fa", "ar"].includes(lang);
+  const [target, select] = useState2(null), [query, search] = useState2(""), [scope, filter] = useState2(""), [options, configure] = useState2(false), [compact, shrink] = useState2(false), [problem, fail] = useState2(false), [blocked, block] = useState2(false), lock = useRef(false);
+  const data = useQuery({
+    queryKey: [id, "roster", connection],
+    enabled: connection === "local",
+    queryFn: () => read(api),
+    refetchInterval: 2e4,
+    retry: false,
+    staleTime: 6e3,
+    gcTime: 3e4
+  });
+  const people = (data.data || []).map((p) => {
+    const folders = buckets(p, t.none), session = destination(p, settings.last[key(p.name)]), project = folders.find((f) => f.items.includes(session))?.name;
+    return {
+      ...p,
+      folders,
+      session,
+      project,
+      status: p.failed ? "error" : activity(p.sessions)
+    };
+  });
+  useEffect(() => {
+    if (connection === "local" && focus && profile && settings.last[key(profile)] !== focus)
+      save({ last: { ...prefs.get().last, [key(profile)]: focus } });
+  }, [connection, focus, profile]);
+  useEffect(() => {
+    if (connection !== "local") {
+      select(null);
+      search("");
+      filter("");
+    }
+  }, [connection]);
+  const assigned = people.find((p) => p.name === target?.profile);
+  const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
+  const flip = (k, byDefault) => save({ folds: { ...settings.folds, [k]: !fold(k, byDefault) } });
+  const run = async (fn) => {
+    if (lock.current) return;
+    lock.current = true;
+    block(true);
+    fail(false);
+    try {
+      guard();
+      await fn();
+    } catch {
+      fail(true);
+    } finally {
+      block(false);
+      lock.current = false;
+    }
+  };
+  const open = (p, sid) => run(async () => {
+    await api.open(p.name, sid);
+    save({ last: { ...prefs.get().last, [key(p.name)]: sid } });
+  });
+  const create = (p, pid) => run(async () => {
+    await api.create(p.name, pid);
+    select(null);
+    void data.refetch();
+  });
+  const show = (p, kind) => {
+    select({ profile: p.name, kind });
+    fail(false);
+    shrink(false);
+  };
+  const go = (p) => p.failed ? data.refetch() : p.session ? open(p, p.session.id) : show(p, "create");
+  const goHome = () => {
+    select(null);
+    filter("");
+    search("");
+    shrink(false);
+    fail(false);
+  };
+  const pin = (k) => {
+    let pins = settings.pins.includes(k) ? settings.pins.filter((x) => x !== k) : [...settings.pins, k];
+    save({ pins });
+  };
+  function chat(p, s, flat2 = false) {
+    const k = key(p.name, s.id), pinned = settings.pins.includes(k), selected = focus === s.id && profile === p.name;
+    return /* @__PURE__ */ jsxs2("div", { className: "line session", children: [
+      /* @__PURE__ */ jsxs2(
+        "button",
+        {
+          disabled: blocked,
+          className: "line flex " + (selected ? "selected" : ""),
+          title: `${p.name} / ${s.title || s.id}`,
+          onClick: () => open(p, s.id),
+          children: [
+            /* @__PURE__ */ jsxs2("span", { className: "clip flex", children: [
+              /* @__PURE__ */ jsx2("bdi", { children: s.title || t.untitled }),
+              flat2 && /* @__PURE__ */ jsxs2("small", { className: "clip", children: [
+                p.name,
+                " / ",
+                p.folders.find((f) => f.items.includes(s))?.name
+              ] })
+            ] }),
+            s.unread && /* @__PURE__ */ jsx2("span", { className: "number", children: "\u25CF" }),
+            s.status !== "idle" && /* @__PURE__ */ jsx2(Mark, { t, state: s.status })
+          ]
+        }
+      ),
+      /* @__PURE__ */ jsx2(
+        "button",
+        {
+          "aria-pressed": pinned,
+          title: pinned ? t.unpin : t.pin,
+          onClick: () => pin(k),
+          children: pinned ? "\u2605" : "\u2606"
+        }
+      )
+    ] }, k);
+  }
+  const actions = (p) => /* @__PURE__ */ jsx2("div", { className: "actions", children: kinds.map((kind, i) => /* @__PURE__ */ jsxs2(
+    "button",
+    {
+      "aria-pressed": assigned === p && target.kind === kind,
+      className: assigned === p && target.kind === kind ? "selected" : "",
+      onClick: () => show(p, kind),
+      children: [
+        ["\u2709", "\u25A4", "\u25F7", "\uFF0B"][i],
+        " ",
+        t[kind]
+      ]
+    },
+    kind
+  )) });
+  function folder(p, f) {
+    let k = key(p.name, f.id), pre = f.items.some((s) => s.id === focus && profile === p.name), expanded = fold(k, pre), state = activity(f.items);
+    return /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
+        /* @__PURE__ */ jsxs2(
+          "button",
+          {
+            className: "line flex",
+            title: f.name,
+            "aria-expanded": expanded,
+            onClick: () => flip(k, pre),
+            children: [
+              expanded ? "\u2304" : rtl ? "\u2039" : "\u203A",
+              /* @__PURE__ */ jsx2("span", { className: "clip flex", children: /* @__PURE__ */ jsx2("bdi", { children: f.name }) }),
+              state !== "idle" && /* @__PURE__ */ jsx2(Mark, { state, t }),
+              /* @__PURE__ */ jsx2("small", { children: f.items.length })
+            ]
+          }
+        ),
+        !f.unknown && /* @__PURE__ */ jsx2(
+          "button",
+          {
+            title: `${t.create} \xB7 ${p.name} / ${f.name}`,
+            disabled: blocked,
+            onClick: () => create(p, f.id),
+            children: "\uFF0B"
+          }
+        )
+      ] }),
+      expanded && /* @__PURE__ */ jsxs2("div", { className: "tree", children: [
+        !f.items.length && /* @__PURE__ */ jsx2("small", { children: t.noSessions }),
+        /* @__PURE__ */ jsx2(List, { t, rows: f.items, render: (s) => chat(p, s) })
+      ] })
+    ] }, k);
+  }
+  function branch(p) {
+    const k = key(p.name), chosen = p.name === profile, expanded = fold(k, chosen), count = p.sessions.filter((s) => s.unread).length;
+    return /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
+        /* @__PURE__ */ jsxs2(
+          "button",
+          {
+            className: "line flex profile " + (chosen ? "selected" : ""),
+            onClick: () => go(p),
+            title: `${p.name} / ${p.session?.title || t.create}`,
+            children: [
+              /* @__PURE__ */ jsx2("span", { className: "avatar", children: Array.from(p.name)[0]?.toUpperCase() }),
+              /* @__PURE__ */ jsx2("bdi", { className: "clip flex", children: p.name }),
+              count > 0 && /* @__PURE__ */ jsx2("span", { className: "number", children: count }),
+              /* @__PURE__ */ jsx2(Mark, { t, state: p.status, full: p.status !== "idle" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ jsx2(
+          "button",
+          {
+            "aria-label": `${t.projects}: ${p.name}`,
+            "aria-expanded": expanded,
+            onClick: () => flip(k, chosen),
+            children: expanded ? "\u2304" : rtl ? "\u2039" : "\u203A"
+          }
+        )
+      ] }),
+      expanded && /* @__PURE__ */ jsxs2("div", { className: "tree", children: [
+        actions(p),
+        p.failed ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
+          t.failed,
+          " \xB7 ",
+          t.retry
+        ] }) : p.folders.map((f) => folder(p, f))
+      ] })
+    ] }, k);
+  }
+  const flat = people.flatMap((p) => p.sessions.map((s) => ({ p, s })));
+  const lists = {
+    pinned: flat.filter(
+      ({ p, s }) => settings.pins.includes(key(p.name, s.id))
+    ),
+    running: flat.filter(({ s }) => s.status === "busy"),
+    waiting: flat.filter(({ s }) => s.status === "waiting")
+  };
+  const matches = (lists[scope] || flat).filter(
+    ({ p, s }) => !query || [p.name, s.title, p.folders.find((f) => f.items.includes(s))?.name].join(" ").toLowerCase().includes(query.toLowerCase())
+  );
+  const roster = /* @__PURE__ */ jsxs2(Fragment, { children: [
+    /* @__PURE__ */ jsx2(
+      "input",
+      {
+        type: "search",
+        value: query,
+        "aria-label": t.search,
+        placeholder: t.search,
+        onChange: (e) => search(e.target.value)
+      }
+    ),
+    /* @__PURE__ */ jsx2("div", { className: "section", children: Object.entries(lists).map(([k, v], i) => /* @__PURE__ */ jsxs2(
+      "button",
+      {
+        className: "line full " + (scope === k ? "selected" : ""),
+        onClick: () => filter(scope === k ? "" : k),
+        children: [
+          /* @__PURE__ */ jsx2("span", { className: ["accent", "busy", "waiting"][i], children: ["\u2606", "\u25CF", "\u25C6"][i] }),
+          t[k],
+          /* @__PURE__ */ jsx2("small", { className: "end", children: v.length })
+        ]
+      },
+      k
+    )) }),
+    query || scope ? /* @__PURE__ */ jsxs2(Fragment, { children: [
+      /* @__PURE__ */ jsx2("button", { onClick: goHome, children: t.all }),
+      !matches.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
+      /* @__PURE__ */ jsx2(
+        List,
+        {
+          t,
+          rows: matches,
+          render: ({ p, s }) => chat(p, s, true)
+        },
+        scope + query
+      )
+    ] }) : people.map(branch)
+  ] });
+  const view = assigned ? /* @__PURE__ */ jsxs2(Fragment, { children: [
+    /* @__PURE__ */ jsxs2("button", { className: "line", onClick: goHome, children: [
+      rtl ? "\u2192" : "\u2190",
+      " ",
+      /* @__PURE__ */ jsx2("bdi", { children: assigned.name }),
+      " / ",
+      t[target.kind]
+    ] }),
+    actions(assigned),
+    /* @__PURE__ */ jsx2(
+      Resources,
+      {
+        client,
+        kind: target.kind,
+        p: assigned,
+        t,
+        run,
+        open,
+        create,
+        blocked
+      },
+      key(assigned.name, target.kind)
+    )
+  ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people, t, go }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
+    "button",
+    {
+      title: `${p.name}: ${t[p.status]}`,
+      onClick: () => go(p),
+      children: [
+        /* @__PURE__ */ jsx2("span", { className: "avatar", children: p.name.slice(0, 2) }),
+        /* @__PURE__ */ jsx2(Mark, { t, state: p.status })
+      ]
+    },
+    p.name
+  )) }) : roster;
+  return /* @__PURE__ */ jsxs2(
+    "section",
+    {
+      className: "smg",
+      "data-theme": settings.theme,
+      lang,
+      dir: rtl ? "rtl" : "ltr",
+      children: [
+        /* @__PURE__ */ jsx2("style", { children: css }),
+        /* @__PURE__ */ jsxs2("div", { className: "head", children: [
+          /* @__PURE__ */ jsxs2(
+            "button",
+            {
+              className: "logo",
+              title: t.overview,
+              onClick: () => {
+                goHome();
+                if (!page) host.navigate(path);
+              },
+              children: [
+                /* @__PURE__ */ jsx2(Bird, { mini: true, people, t, go }),
+                /* @__PURE__ */ jsx2("span", { children: t.name })
+              ]
+            }
+          ),
+          /* @__PURE__ */ jsx2("div", { className: "end" }),
+          !page && /* @__PURE__ */ jsx2(
+            "button",
+            {
+              title: compact ? t.grow : t.shrink,
+              onClick: () => {
+                select(null);
+                shrink(!compact);
+              },
+              children: "\u25A5"
+            }
+          ),
+          /* @__PURE__ */ jsx2(
+            "button",
+            {
+              title: t.refresh,
+              disabled: data.isFetching || connection !== "local",
+              onClick: () => data.refetch(),
+              children: "\u21BB"
+            }
+          ),
+          /* @__PURE__ */ jsx2(
+            "button",
+            {
+              "aria-expanded": options,
+              title: t.controls,
+              onClick: () => configure(!options),
+              children: "\u2699"
+            }
+          )
+        ] }),
+        options && /* @__PURE__ */ jsxs2("div", { className: "line tools", children: [
+          /* @__PURE__ */ jsxs2("label", { children: [
+            t.theme,
+            /* @__PURE__ */ jsxs2(
+              "select",
+              {
+                value: settings.theme,
+                onChange: (e) => save({ theme: e.target.value }),
+                children: [
+                  /* @__PURE__ */ jsx2("option", { value: "native", children: "Native" }),
+                  /* @__PURE__ */ jsx2("option", { value: "simurgh", children: "Simurgh" }),
+                  /* @__PURE__ */ jsx2("option", { value: "signal", children: "SIGNAL" })
+                ]
+              }
+            )
+          ] }),
+          /* @__PURE__ */ jsxs2("label", { children: [
+            t.language,
+            /* @__PURE__ */ jsxs2(
+              "select",
+              {
+                value: settings.language,
+                onChange: (e) => save({ language: e.target.value }),
+                children: [
+                  /* @__PURE__ */ jsx2("option", { value: "auto", children: t.auto }),
+                  /* @__PURE__ */ jsx2("option", { value: "ru", children: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439" }),
+                  /* @__PURE__ */ jsx2("option", { value: "en", children: "English" }),
+                  /* @__PURE__ */ jsx2("option", { value: "ar", children: "\u0627\u0644\u0639\u0631\u0628\u064A\u0629" }),
+                  /* @__PURE__ */ jsx2("option", { value: "fa", children: "\u0641\u0627\u0631\u0633\u06CC" })
+                ]
+              }
+            )
+          ] })
+        ] }),
+        problem && /* @__PURE__ */ jsxs2("div", { className: "note error", role: "alert", children: [
+          t.failed,
+          /* @__PURE__ */ jsx2("button", { onClick: () => fail(false), children: "\xD7" })
+        ] }),
+        /* @__PURE__ */ jsx2(
+          "div",
+          {
+            className: "scroll",
+            "aria-busy": blocked,
+            children: connection !== "local" ? t.local : data.isError ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
+              t.failed,
+              " \xB7 ",
+              t.retry
+            ] }) : data.isPending ? t.loading : !people.length ? t.empty : view
+          },
+          key(target?.profile, target?.kind)
+        ),
+        !page && /* @__PURE__ */ jsxs2("div", { className: "strip section", children: [
+          /* @__PURE__ */ jsx2("button", { onClick: goHome, children: t.profiles }),
+          /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => host.navigate(path), children: t.overview }),
+          /* @__PURE__ */ jsx2(
+            "button",
+            {
+              onClick: () => {
+                const val = !people.every(
+                  (p) => fold(key(p.name), p.name === profile)
+                );
+                save({
+                  folds: Object.fromEntries(
+                    people.flatMap((p) => [
+                      [key(p.name), val],
+                      ...p.folders.map((f) => [key(p.name, f.id), val])
+                    ])
+                  )
+                });
+                goHome();
+              },
+              children: people.every((p) => fold(key(p.name), p.name === profile)) ? t.collapse : t.expand
+            }
+          )
+        ] })
+      ]
+    }
+  );
+}
+var main_default = {
+  id,
+  name: "Simurgh",
+  register(ctx) {
+    const prefs = atom({
+      theme: "native",
+      language: "auto",
+      last: {},
+      folds: {},
+      pins: [],
+      ...ctx.storage.get("settings")
+    });
+    const scoped = {
+      ...host,
+      profileRoutes: async () => {
+        guard();
+        const routes = await host.profileRoutes("local");
+        guard();
+        return routes.filter(
+          (r) => r.mode === "local" && r.connectionId === "local"
+        );
+      }
+    };
+    const service = {
+      prefs,
+      save: (patch) => {
+        const next = { ...prefs.get(), ...patch };
+        prefs.set(next);
+        ctx.storage.set("settings", next);
+      },
+      api: adapter(scoped),
+      client: resources(scoped)
+    };
+    ctx.register({
+      id: "tree",
+      area: "panes",
+      title: "Simurgh",
+      data: { placement: "left", width: "310px" },
+      render: () => /* @__PURE__ */ jsx2(App, { service })
+    });
+    ctx.register({
+      id: "overview",
+      area: ROUTES_AREA,
+      data: { path },
+      render: () => /* @__PURE__ */ jsx2(App, { service, page: true })
+    });
+    ctx.register({
+      id: "nav",
+      area: SIDEBAR_NAV_AREA,
+      data: { path, label: "Simurgh", codicon: "organization" }
+    });
+    ctx.register({
+      id: "open",
+      area: PALETTE_AREA,
+      data: {
+        id: "simurgh.open",
+        label: "Simurgh",
+        keywords: ["profiles", "sessions", "\u0441\u0438\u043C\u0443\u0440\u0433"],
+        run: () => host.navigate(path)
+      }
+    });
+  }
+};
+export {
+  main_default as default
+};
