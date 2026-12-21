@@ -1,4 +1,6 @@
+import { tracker } from "./followup.mjs";
 export function adapter(host) {
+  const attachTurns = tracker();
   // A string cannot disambiguate equal profile names on different connections.
   // Never retarget an existing selection if the registry changes underneath it.
   const pinned = new Map();
@@ -145,7 +147,7 @@ export function adapter(host) {
         Math.max(rank, activity.get(item.session_key) ?? 0),
       );
     }
-    return {
+    const snapshotData = {
       projects: projects.map(({ id, name }) => ({ id, name })),
       sessions: rows.map((row) => {
         const keys = [
@@ -174,6 +176,15 @@ export function adapter(host) {
         };
       }),
     };
+    await attachTurns(profile, rows, snapshotData.sessions, (session_id) =>
+      rpc(route, "session.transcript", {
+        session_id,
+        limit: 4,
+        order: "latest",
+        inline_images: false,
+      }),
+    );
+    return snapshotData;
   }
 
   async function open(profile, id) {

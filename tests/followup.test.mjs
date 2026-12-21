@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tracker, queue } from "../src/followup.mjs";
+const base = 1800000000000,
+  hour = 3600000;
+function fixture() {
+  const cache = tracker();
+  let calls = 0;
+  let tail = [{ role: "assistant", text: "Ready", timestamp: base / 1000 }];
+  let row = {
+    id: "s",
+    source: "local",
+    last_active: base / 1000,
+    transcript_revision: 1,
+  };
+  const get = async (now, profile = "x") => {
+    let s = { status: "idle" };
+    await cache(
+      profile,
+      [row],
+      [s],
+      async (id) => {
+        calls++;
+        return { session_id: id, reset: true, rows: tail };
+      },
+      now,
+    );
+    return s;
+  };
+  return { get, row, tail, count: () => calls };
+}
+test("opening and rereading do not reset expiry or cause another transcript read", async () => {
+  const { get, row, count } = fixture();
+  const s = await get(base);
+  row.last_read_at = base / 1000 + 120;
+  row.unread = false;
+  assert.equal(queue(await get(base + 47 * hour), base + 47 * hour), "waiting");
+  assert.equal(count(), 1);
+  assert.equal(queue(s, base + 48 * hour), "idle");
+  assert.equal(queue(await get(base + 49 * hour), base + 49 * hour), "idle");
+  assert.deepEqual(Object.keys(s).sort(), ["status", "turn"]);
+});
+test("sent user turn moves to work, next answer starts a new TTL", async () => {
+  const { get, tail, row } = fixture();
+  await get(base);
+  row.transcript_revision++;
+  tail.push({ role: "user", text: "next", timestamp: base / 1000 + 50 });
+  assert.equal(queue(await get(base + 51000), base + 51000), "busy");
+  row.transcript_revision++;
+  row.last_active += 60;
+  tail.push({ role: "assistant", text: "again", timestamp: row.last_active });
+  assert.equal(queue(await get(base + 61000), base + 48 * hour), "waiting");
+});
+test("live work, explicit prompts and errors outrank historical answers", async () => {
+  const s = await fixture().get(base);
+  for (const status of ["busy", "waiting", "error"])
+    assert.equal(queue({ ...s, status }, base + 99 * hour), status);
+  assert.equal(queue({ ...s, status: "busy" }, base), "busy");
+});
+test("exclude job runs, tool calls, errors, empty text and mismatched sessions", async () => {
+  const { get, row, tail, count } = fixture();
+  row.source = "cron";
+  assert.equal(queue(await get(base), base), "idle");
+  assert.equal(count(), 0);
+  row.source = "local";
+  for (const fields of [
+    { role: "tool" },
+    { display_kind: "failed_turn" },
+    { text: " " },
+    { tool_calls: [{}] },
+  ]) {
+    row.transcript_revision++;
+    tail[0] = {
+      role: "assistant",
+      timestamp: base / 1000,
+      text: "test",
+      ...fields,
+    };
+    assert.equal(queue(await get(base), base), "idle");
+  }
+  const s = { status: "idle" };
+  await tracker()(
+    "x",
+    [row],
+    [s],
+    async () => ({
+      session_id: "other",
+      rows: [{ role: "assistant", text: "no", timestamp: base / 1000 }],
+    }),
+    base,
+  );
+  assert.equal(queue(s, base), "idle");
+});
+test("cached role is profile-scoped, expires from reply not metadata update", async () => {
+  let { get, row, tail } = fixture();
+  await get(base);
+  tail[0].role = "user";
+  assert.equal(queue(await get(base, "y"), base), "busy");
+  row.last_active += 3600;
+  tail[0].role = "assistant";
+  assert.equal(queue(await get(base + 48 * hour), base + 48 * hour), "idle");
+});

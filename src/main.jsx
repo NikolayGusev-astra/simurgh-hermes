@@ -25,6 +25,7 @@ import {
 } from "./model.mjs";
 import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
+import { queue } from "./followup.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -54,7 +55,7 @@ async function read(api) {
   guard();
   return result;
 }
-function Resources({ p, kind, t, client, run, open, create, blocked }) {
+function Resources({ p, kind, t, client, run, create, blocked }) {
   const [confirm, ask] = useState(null),
     [preview, show] = useState(null);
   const q = useQuery({
@@ -101,68 +102,75 @@ function Resources({ p, kind, t, client, run, open, create, blocked }) {
         ↻ {t.refresh}
       </button>
       {!q.data.length && <div className="note">{t.empty}</div>}
-      {q.data.map((item) => (
-        <div className="panel" key={item.id}>
-          <bdi>{item.title || item.id}</bdi>
-          <div>
-            <small dir="auto">
-              {kind === "inbox"
-                ? { Unread: t.unread, Read: t.read, Running: t.running }[
-                    item.detail
-                  ] || item.detail
-                : item.detail}
-            </small>
-          </div>
-          {kind === "cron" ? (
-            typeof item.paused === "boolean" && (
-              <div>
-                {confirm?.id === item.id && confirm.paused === item.paused ? (
-                  <>
-                    <p>
-                      {t.question} <b>{item.paused ? t.resume : t.pause}</b>
-                    </p>
-                    <button
-                      disabled={blocked}
-                      onClick={() =>
-                        run(async () => {
-                          ask(null);
-                          await client.toggle(p.name, item.id, !item.paused);
-                          await q.refetch({ throwOnError: true });
-                        })
-                      }
-                    >
-                      {t.confirm}
+      <List
+        rows={q.data}
+        t={t}
+        render={(item) => (
+          <div className="panel" key={item.id}>
+            <bdi>{item.title || item.id}</bdi>
+            <div>
+              <small dir="auto">
+                {kind === "inbox"
+                  ? { Unread: t.unread, Read: t.read, Running: t.running }[
+                      item.detail
+                    ] || item.detail
+                  : item.detail}
+              </small>
+            </div>
+            {kind === "cron" ? (
+              typeof item.paused === "boolean" && (
+                <div>
+                  {confirm?.id === item.id && confirm.paused === item.paused ? (
+                    <>
+                      <p>
+                        <bdi>{p.name}</bdi> · {t.question}{" "}
+                        <b>{item.paused ? t.resume : t.pause}</b>
+                      </p>
+                      <button
+                        disabled={blocked}
+                        onClick={() =>
+                          run(async () => {
+                            ask(null);
+                            await client.toggle(p.name, item.id, !item.paused);
+                            await q.refetch({ throwOnError: true });
+                          })
+                        }
+                      >
+                        {t.confirm}
+                      </button>
+                      <button onClick={() => ask(null)}>{t.cancel}</button>
+                    </>
+                  ) : (
+                    <button className="accent" onClick={() => ask(item)}>
+                      {item.paused ? t.resume : t.pause}
                     </button>
-                    <button onClick={() => ask(null)}>{t.cancel}</button>
-                  </>
-                ) : (
-                  <button className="accent" onClick={() => ask(item)}>
-                    {item.paused ? t.resume : t.pause}
+                  )}
+                </div>
+              )
+            ) : (
+              <div className="tabs">
+                {item.preview && (
+                  <button
+                    onClick={() => show(preview === item.id ? null : item.id)}
+                  >
+                    {t.view}
+                  </button>
+                )}
+                {item.sessionId && (
+                  <button
+                    onClick={() => run(() => client.reveal(p.name, kind, item))}
+                  >
+                    {t.source}
                   </button>
                 )}
               </div>
-            )
-          ) : (
-            <div className="tabs">
-              {item.preview && (
-                <button
-                  onClick={() => show(preview === item.id ? null : item.id)}
-                >
-                  {t.view}
-                </button>
-              )}
-              {item.sessionId && (
-                <button
-                  onClick={() => run(() => client.reveal(p.name, kind, item))}
-                >
-                  {t.source}
-                </button>
-              )}
-            </div>
-          )}
-          {preview === item.id && <pre dir="auto">{String(item.preview)}</pre>}
-        </div>
-      ))}
+            )}
+            {preview === item.id && (
+              <pre dir="auto">{String(item.preview)}</pre>
+            )}
+          </div>
+        )}
+      />
     </>
   );
 }
@@ -199,7 +207,7 @@ function App({ service, page = false }) {
     [blocked, block] = useState(false),
     lock = useRef(false);
   const data = useQuery({
-    queryKey: [id, "roster", connection],
+    queryKey: [id, "roster", connection, "followup48"],
     enabled: connection === "local",
     queryFn: () => read(api),
     refetchInterval: 20000,
@@ -236,6 +244,7 @@ function App({ service, page = false }) {
     }
   }, [connection]);
   const assigned = people.find((p) => p.name === target?.profile);
+  const now = Date.now();
   const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
   const flip = (k, byDefault) =>
     save({ folds: { ...settings.folds, [k]: !fold(k, byDefault) } });
@@ -266,7 +275,7 @@ function App({ service, page = false }) {
       void data.refetch();
     });
   const show = (p, kind) => {
-    select({ profile: p.name, kind });
+    select({ profile: p?.name ?? null, kind });
     fail(false);
     shrink(false);
   };
@@ -310,7 +319,15 @@ function App({ service, page = false }) {
             )}
           </span>
           {s.unread && <span className="number">●</span>}
-          {s.status !== "idle" && <Mark t={t} state={s.status} />}
+          {s.status !== "idle" ? (
+            <Mark t={t} state={s.status} />
+          ) : queue(s, now) === "waiting" ? (
+            <span className="waiting" title={t.reply}>
+              ↩
+            </span>
+          ) : queue(s, now) === "busy" ? (
+            <Mark t={t} state="busy" />
+          ) : null}
         </button>
         <button
           aria-pressed={pinned}
@@ -322,16 +339,52 @@ function App({ service, page = false }) {
       </div>
     );
   }
-  const actions = (p) => (
-    <div className="actions">
+  const actions = (
+    <div className="global-tools" role="group" aria-label={t.controls}>
       {kinds.map((kind, i) => (
         <button
           key={kind}
-          aria-pressed={assigned === p && target.kind === kind}
-          className={assigned === p && target.kind === kind ? "selected" : ""}
-          onClick={() => show(p, kind)}
+          title={t[kind]}
+          aria-label={t[kind]}
+          aria-pressed={target?.kind === kind}
+          className={target?.kind === kind ? "selected" : ""}
+          disabled={blocked || !people.length}
+          onClick={() => {
+            if (target?.kind === kind) {
+              goHome();
+              return;
+            }
+            show(
+              kind === "create"
+                ? assigned ||
+                    people.find((p) => p.name === profile) ||
+                    people[0]
+                : null,
+              kind,
+            );
+          }}
         >
-          {["✉", "▤", "◷", "＋"][i]} {t[kind]}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            fill="none"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path
+              d={
+                [
+                  "M3 5h18v14H3z M3 6l9 7 9-7",
+                  "M6 3h8l5 5v13H6z M14 3v6h5 M9 13h7 M9 17h5",
+                  "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2",
+                  "M12 4v16 M4 12h16",
+                ][i]
+              }
+            />
+          </svg>
+          <span>{kind === "create" ? t.shortNew : t[kind]}</span>
         </button>
       ))}
     </div>
@@ -406,7 +459,6 @@ function App({ service, page = false }) {
         </div>
         {expanded && (
           <div className="tree">
-            {actions(p)}
             {p.failed ? (
               <button onClick={() => data.refetch()}>
                 {t.failed} · {t.retry}
@@ -424,8 +476,8 @@ function App({ service, page = false }) {
     pinned: flat.filter(({ p, s }) =>
       settings.pins.includes(key(p.name, s.id)),
     ),
-    running: flat.filter(({ s }) => s.status === "busy"),
-    waiting: flat.filter(({ s }) => s.status === "waiting"),
+    running: flat.filter(({ s }) => queue(s, now) === "busy"),
+    waiting: flat.filter(({ s }) => queue(s, now) === "waiting"),
   };
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) =>
@@ -449,6 +501,7 @@ function App({ service, page = false }) {
           <button
             className={"line full " + (scope === k ? "selected" : "")}
             key={k}
+            title={k === "waiting" ? t.reply : t[k]}
             onClick={() => filter(scope === k ? "" : k)}
           >
             <span className={["accent", "busy", "waiting"][i]}>
@@ -462,6 +515,11 @@ function App({ service, page = false }) {
       {query || scope ? (
         <>
           <button onClick={goHome}>{t.all}</button>
+          {scope === "waiting" && (
+            <div className="note">
+              <small>{t.reply}</small>
+            </div>
+          )}
           {!matches.length && <div className="note">{t.empty}</div>}
           <List
             key={scope + query}
@@ -475,23 +533,45 @@ function App({ service, page = false }) {
       )}
     </>
   );
-  const view = assigned ? (
+  const view = target ? (
     <>
       <button className="line" onClick={goHome}>
-        {rtl ? "→" : "←"} <bdi>{assigned.name}</bdi> / {t[target.kind]}
+        {rtl ? "→" : "←"} {t.back} · {t[target.kind]}
       </button>
-      {actions(assigned)}
-      <Resources
-        key={key(assigned.name, target.kind)}
-        client={client}
-        kind={target.kind}
-        p={assigned}
-        t={t}
-        run={run}
-        open={open}
-        create={create}
-        blocked={blocked}
-      />
+      <select
+        aria-label={t.profiles}
+        disabled={blocked}
+        value={target.profile ?? ""}
+        onChange={(e) => select({ ...target, profile: e.target.value || null })}
+      >
+        {target.kind !== "create" && <option value="">{t.all}</option>}
+        {people.map((p) => (
+          <option key={p.name} value={p.name}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      {target.profile && !assigned ? (
+        <div className="note">{t.failed}</div>
+      ) : (
+        (assigned ? [assigned] : people).map((p) => (
+          <div className="section" key={key(p.name, target.kind)}>
+            <div className="line">
+              <bdi className="accent clip flex">{p.name}</bdi>
+              {target.kind === "create" && <small>{t.project}</small>}
+            </div>
+            <Resources
+              client={client}
+              kind={target.kind}
+              p={p}
+              t={t}
+              run={run}
+              create={create}
+              blocked={blocked}
+            />
+          </div>
+        ))
+      )}
     </>
   ) : page ? (
     <Bird people={people} t={t} go={go} />
@@ -623,6 +703,7 @@ function App({ service, page = false }) {
           </label>
         </div>
       )}
+      {(!page || target) && connection === "local" && actions}
       {problem && (
         <div className="note error" role="alert">
           {t.failed}

@@ -1,5 +1,6 @@
 export const strings = {
-  ru: {read:"Прочитано",unread:"Непрочитано",
+  ru: {
+    shortNew: "Новый", reply: "Ответы агента остаются здесь 48 часов, даже после просмотра. Вопросы, требующие подтверждения, остаются до решения.",read:"Прочитано",unread:"Непрочитано",
     name: "Симург",
     search: "Профили, проекты, сеансы",
     pinned: "Закреплённые",
@@ -57,7 +58,8 @@ export const strings = {
     controls: "Управление",
     untitled: "Без названия",
   },
-  en: {read:"Read",unread:"Unread",
+  en: {
+    shortNew: "New", reply: "Replies stay here for 48 hours, even after reading. Explicit requests for input stay until resolved.",read:"Read",unread:"Unread",
     name: "Simurgh",
     search: "Profiles, projects, sessions",
     pinned: "Pinned",
@@ -115,7 +117,8 @@ export const strings = {
     controls: "Controls",
     untitled: "Untitled",
   },
-  ar: {read:"مقروء",unread:"غير مقروء",
+  ar: {
+    shortNew: "جديد", reply: "تبقى الردود هنا 48 ساعة حتى بعد قراءتها. تبقى طلبات التأكيد حتى تتخذ قرارك.",read:"مقروء",unread:"غير مقروء",
     name: "السيمرغ",
     search: "الملفات الشخصية والمشاريع والجلسات",
     pinned: "المثبّتة",
@@ -173,7 +176,8 @@ export const strings = {
     controls: "التحكم",
     untitled: "بلا عنوان",
   },
-  fa: {read:"خوانده شده",unread:"خوانده نشده",
+  fa: {
+    shortNew: "جدید", reply: "پاسخ\u200cها تا ۴۸ ساعت پس از ارسال، حتی بعد از خواندن، اینجا می\u200cمانند. درخواست تأیید تا زمان تصمیم باقی می\u200cماند.",read:"خوانده شده",unread:"خوانده نشده",
     name: "سیمرغ",
     search: "پروفایل\u200cها، پروژه\u200cها و نشست\u200cها",
     pinned: "سنجاق\u200cشده\u200cها",

@@ -13,8 +13,69 @@ import {
   PALETTE_AREA
 } from "@hermes/plugin-sdk";
 
+// src/followup.mjs
+var ttl = 48 * 60 * 60 * 1e3;
+function time(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n < 1e12 ? n * 1e3 : n : 0;
+}
+function queue(s, now = Date.now()) {
+  if (s.status !== "idle") return s.status;
+  if (!s.turn || s.turn.at <= now - ttl || s.turn.at > now) return "idle";
+  return s.turn.role === "assistant" ? "waiting" : "busy";
+}
+function classify(rows) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const m = rows[i];
+    if (!m || m.role === "system" || m.row_kind === "handoff") continue;
+    if (!["assistant", "user"].includes(m.role) || m.display_kind === "failed_turn" || m.tool_calls?.length || m.tool_call_id)
+      return null;
+    if (m.role === "assistant" && !(typeof m.text === "string" && m.text.trim()))
+      return null;
+    const at = time(m.timestamp);
+    return at ? { role: m.role, at } : null;
+  }
+  return null;
+}
+function tracker() {
+  const caches = /* @__PURE__ */ new Map();
+  return async function attach(profile, rows, sessions, read2, now = Date.now()) {
+    const previous = caches.get(profile), next = /* @__PURE__ */ new Map();
+    caches.set(profile, next);
+    let cursor = 0;
+    async function worker() {
+      while (cursor < rows.length) {
+        const i = cursor++, row = rows[i], s = sessions[i];
+        if (s.status !== "idle" || !["local", "desktop", "web", "cli", "tui"].includes(row.source) || time(row.last_active || row.started_at) <= now - ttl)
+          continue;
+        const revision = JSON.stringify([
+          row.last_active,
+          row.transcript_revision,
+          row.message_count,
+          row.rewind_count
+        ]);
+        let entry = previous?.get(row.id);
+        if (!entry || entry.revision !== revision) {
+          try {
+            const page = await read2(row.id);
+            if (page?.session_id !== row.id || !Array.isArray(page.rows))
+              continue;
+            entry = { revision, turn: classify(page.rows) };
+          } catch {
+            continue;
+          }
+        }
+        next.set(row.id, entry);
+        if (entry.turn) s.turn = entry.turn;
+      }
+    }
+    await Promise.all([worker(), worker()]);
+  };
+}
+
 // src/adapter.mjs
 function adapter(host2) {
+  const attachTurns = tracker();
   const pinned = /* @__PURE__ */ new Map();
   const valid = (value) => typeof value === "string" && value.trim() === value && value.length > 0;
   const usable = (name) => valid(name) && name !== "all";
@@ -121,7 +182,7 @@ function adapter(host2) {
         Math.max(rank2, activity2.get(item.session_key) ?? 0)
       );
     }
-    return {
+    const snapshotData = {
       projects: projects.map(({ id: id2, name }) => ({ id: id2, name })),
       sessions: rows.map((row) => {
         const keys = [
@@ -144,6 +205,18 @@ function adapter(host2) {
         };
       })
     };
+    await attachTurns(
+      profile,
+      rows,
+      snapshotData.sessions,
+      (session_id) => rpc(route, "session.transcript", {
+        session_id,
+        limit: 4,
+        order: "latest",
+        inline_images: false
+      })
+    );
+    return snapshotData;
   }
   async function open(profile, id2) {
     const route = await resolve(profile);
@@ -370,6 +443,8 @@ function resources(host2) {
 // src/strings.mjs
 var strings = {
   ru: {
+    shortNew: "\u041D\u043E\u0432\u044B\u0439",
+    reply: "\u041E\u0442\u0432\u0435\u0442\u044B \u0430\u0433\u0435\u043D\u0442\u0430 \u043E\u0441\u0442\u0430\u044E\u0442\u0441\u044F \u0437\u0434\u0435\u0441\u044C 48 \u0447\u0430\u0441\u043E\u0432, \u0434\u0430\u0436\u0435 \u043F\u043E\u0441\u043B\u0435 \u043F\u0440\u043E\u0441\u043C\u043E\u0442\u0440\u0430. \u0412\u043E\u043F\u0440\u043E\u0441\u044B, \u0442\u0440\u0435\u0431\u0443\u044E\u0449\u0438\u0435 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0438\u044F, \u043E\u0441\u0442\u0430\u044E\u0442\u0441\u044F \u0434\u043E \u0440\u0435\u0448\u0435\u043D\u0438\u044F.",
     read: "\u041F\u0440\u043E\u0447\u0438\u0442\u0430\u043D\u043E",
     unread: "\u041D\u0435\u043F\u0440\u043E\u0447\u0438\u0442\u0430\u043D\u043E",
     name: "\u0421\u0438\u043C\u0443\u0440\u0433",
@@ -430,6 +505,8 @@ var strings = {
     untitled: "\u0411\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F"
   },
   en: {
+    shortNew: "New",
+    reply: "Replies stay here for 48 hours, even after reading. Explicit requests for input stay until resolved.",
     read: "Read",
     unread: "Unread",
     name: "Simurgh",
@@ -490,6 +567,8 @@ var strings = {
     untitled: "Untitled"
   },
   ar: {
+    shortNew: "\u062C\u062F\u064A\u062F",
+    reply: "\u062A\u0628\u0642\u0649 \u0627\u0644\u0631\u062F\u0648\u062F \u0647\u0646\u0627 48 \u0633\u0627\u0639\u0629 \u062D\u062A\u0649 \u0628\u0639\u062F \u0642\u0631\u0627\u0621\u062A\u0647\u0627. \u062A\u0628\u0642\u0649 \u0637\u0644\u0628\u0627\u062A \u0627\u0644\u062A\u0623\u0643\u064A\u062F \u062D\u062A\u0649 \u062A\u062A\u062E\u0630 \u0642\u0631\u0627\u0631\u0643.",
     read: "\u0645\u0642\u0631\u0648\u0621",
     unread: "\u063A\u064A\u0631 \u0645\u0642\u0631\u0648\u0621",
     name: "\u0627\u0644\u0633\u064A\u0645\u0631\u063A",
@@ -550,6 +629,8 @@ var strings = {
     untitled: "\u0628\u0644\u0627 \u0639\u0646\u0648\u0627\u0646"
   },
   fa: {
+    shortNew: "\u062C\u062F\u06CC\u062F",
+    reply: "\u067E\u0627\u0633\u062E\u200C\u0647\u0627 \u062A\u0627 \u06F4\u06F8 \u0633\u0627\u0639\u062A \u067E\u0633 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644\u060C \u062D\u062A\u06CC \u0628\u0639\u062F \u0627\u0632 \u062E\u0648\u0627\u0646\u062F\u0646\u060C \u0627\u06CC\u0646\u062C\u0627 \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F. \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0623\u06CC\u06CC\u062F \u062A\u0627 \u0632\u0645\u0627\u0646 \u062A\u0635\u0645\u06CC\u0645 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u062F.",
     read: "\u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u062F\u0647",
     unread: "\u062E\u0648\u0627\u0646\u062F\u0647 \u0646\u0634\u062F\u0647",
     name: "\u0633\u06CC\u0645\u0631\u063A",
@@ -945,7 +1026,7 @@ var css = `
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
 .smg[data-theme=signal]{--round:1px;font-family:ui-monospace,monospace}
-.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .actions,.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .actions button{font-size:12px;border:1px solid var(--edge);overflow-wrap:anywhere}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .actions{grid-template-columns:1fr}.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
+.smg *{box-sizing:border-box;min-width:0}.smg :is(button,input,select){background:none;color:inherit;font:inherit;border:0;border-radius:var(--round);padding:6px;min-height:30px;text-align:start}.smg :is(button,select){cursor:pointer}.smg button:disabled{opacity:.55;cursor:default}.smg :is(button:hover,.selected){background:color-mix(in srgb,var(--gold) 13%,transparent);color:var(--gold)}.smg :focus-visible{outline:2px solid var(--gold);outline-offset:-2px}.smg input,.smg select{border:1px solid var(--edge);width:100%}.smg option{background:var(--paper);color:var(--ink)}.smg input::placeholder,.smg small{color:var(--muted);font-size:12px}.smg .line,.smg .logo,.smg .head,.smg .choice{display:flex;align-items:center;gap:6px}.smg .head{padding:5px 8px;border-block-end:1px solid var(--edge);flex:none}.smg .logo{color:var(--gold);font:600 19px Georgia,serif;padding:1px}.smg .logo svg{width:53px;height:42px}.smg .scroll{overflow:auto;scrollbar-width:thin;padding:8px;flex:1;min-height:0;overscroll-behavior:contain}.smg .flex{flex:1}.smg .end{margin-inline-start:auto}.smg .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.smg .section{padding:7px 0;border-block-end:1px solid var(--edge)}.smg .tree{margin-inline-start:13px;padding-inline-start:5px;border-inline-start:1px solid var(--edge)}.smg .avatar{background:color-mix(in srgb,var(--gold) 8%,transparent);color:var(--gold);border:1px solid var(--edge);border-radius:var(--round);display:grid;place-items:center;width:30px;height:30px;font-weight:600;flex:none}.smg .global-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex:none;padding:5px;border-bottom:1px solid var(--edge)}.smg .global-tools button{display:grid;justify-items:center;gap:3px;align-content:center;font-size:11px;padding:5px 1px;text-align:center}.smg .global-tools button svg{width:18px;height:18px}.smg .global-tools button:last-child{color:var(--gold)}.smg .global-tools button span{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}@container sim (max-width:285px){.smg .global-tools button span{display:none}.smg .global-tools button{height:36px}}.smg .roster{display:grid;gap:3px;grid-template-columns:repeat(2,minmax(0,1fr))}.smg .accent,.smg .number{color:var(--gold)}.smg .number{font-size:11px}.smg .busy{color:var(--ok)}.smg .waiting{color:var(--warn)}.smg .idle{color:var(--muted)}.smg .error{color:var(--bad)}.smg .st{flex:none;font-size:11px}.smg .full{width:100%}.smg .note{padding:10px;overflow-wrap:anywhere}.smg .session{font-size:12px}.smg .stage{max-width:760px;margin:auto;padding:12px;width:100%}.smg .sky{position:relative;max-width:min(100%,520px,60vh);margin:auto}.smg .sky svg{width:100%;display:block}.smg .sky g[role=button]{cursor:pointer}.smg .sky g[role=button]:focus{outline:none}.smg .sky g[role=button]:focus path{stroke:var(--ink)}.smg .sky .tip{position:absolute;inset-inline:5%;padding:10px 12px;max-width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--gold);border-radius:var(--round);pointer-events:none;z-index:2;box-shadow:0 6px 20px #0003}.smg .motto{text-align:center;color:var(--gold);font:24px/1.4 Georgia,serif}.smg .roster{margin-top:14px;column-gap:18px}.smg .roster button{border-block-end:1px solid var(--edge);min-height:42px}.smg .space{padding-block:8px}.smg .panel{border:1px solid var(--edge);border-radius:var(--round);padding:10px;overflow-wrap:anywhere;margin-block:8px}.smg pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto}.smg .tabs{display:flex;flex-wrap:wrap;font-size:12px}.smg .compact{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.smg .compact button{width:48px;display:grid;justify-items:center}.smg .tools{padding:8px;flex-wrap:wrap}.smg .tools label{flex:1;min-width:90px;font-size:12px}.smg .tools select{display:block}.smg .tools label:first-child{flex:1.75}.smg .strip{display:flex;flex-wrap:wrap;gap:2px}.smg .strip button{font-size:12px}.smg .profile{font-weight:600}.smg .profile .st{font-weight:400}.smg .spin{animation:smg-pulse 2.8s ease-in-out infinite}@keyframes smg-pulse{50%{opacity:.56}}@media(prefers-reduced-motion:reduce){.smg .spin{animation:none}}@container sim (max-width:470px){.smg .roster{grid-template-columns:1fr}.smg .stage{padding:2px}.smg .motto{font-size:19px}}@container sim (max-width:295px){.smg .logo span{display:none}}.smg .head button.sidebar-toggle{flex:none;display:grid;place-items:center;color:var(--gold);min-width:30px}@container sim (max-width:245px){.smg .logo span,.smg .extra{display:none}.smg .head{gap:2px;padding-inline:3px}.smg .head button{padding-inline:4px}.smg .tree{margin-inline-start:4px}}
 `;
 
 // src/main.jsx
@@ -977,7 +1058,7 @@ async function read(api) {
   guard();
   return result;
 }
-function Resources({ p, kind, t, client, run, open, create, blocked }) {
+function Resources({ p, kind, t, client, run, create, blocked }) {
   const [confirm, ask] = useState2(null), [preview, show] = useState2(null);
   const q = useQuery({
     queryKey: [id, "items", p.name, kind],
@@ -1019,46 +1100,55 @@ function Resources({ p, kind, t, client, run, open, create, blocked }) {
       t.refresh
     ] }),
     !q.data.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
-    q.data.map((item) => /* @__PURE__ */ jsxs2("div", { className: "panel", children: [
-      /* @__PURE__ */ jsx2("bdi", { children: item.title || item.id }),
-      /* @__PURE__ */ jsx2("div", { children: /* @__PURE__ */ jsx2("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
-      kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx2("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs2(Fragment, { children: [
-        /* @__PURE__ */ jsxs2("p", { children: [
-          t.question,
-          " ",
-          /* @__PURE__ */ jsx2("b", { children: item.paused ? t.resume : t.pause })
-        ] }),
-        /* @__PURE__ */ jsx2(
-          "button",
-          {
-            disabled: blocked,
-            onClick: () => run(async () => {
-              ask(null);
-              await client.toggle(p.name, item.id, !item.paused);
-              await q.refetch({ throwOnError: true });
-            }),
-            children: t.confirm
-          }
-        ),
-        /* @__PURE__ */ jsx2("button", { onClick: () => ask(null), children: t.cancel })
-      ] }) : /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => ask(item), children: item.paused ? t.resume : t.pause }) }) : /* @__PURE__ */ jsxs2("div", { className: "tabs", children: [
-        item.preview && /* @__PURE__ */ jsx2(
-          "button",
-          {
-            onClick: () => show(preview === item.id ? null : item.id),
-            children: t.view
-          }
-        ),
-        item.sessionId && /* @__PURE__ */ jsx2(
-          "button",
-          {
-            onClick: () => run(() => client.reveal(p.name, kind, item)),
-            children: t.source
-          }
-        )
-      ] }),
-      preview === item.id && /* @__PURE__ */ jsx2("pre", { dir: "auto", children: String(item.preview) })
-    ] }, item.id))
+    /* @__PURE__ */ jsx2(
+      List,
+      {
+        rows: q.data,
+        t,
+        render: (item) => /* @__PURE__ */ jsxs2("div", { className: "panel", children: [
+          /* @__PURE__ */ jsx2("bdi", { children: item.title || item.id }),
+          /* @__PURE__ */ jsx2("div", { children: /* @__PURE__ */ jsx2("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
+          kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx2("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs2(Fragment, { children: [
+            /* @__PURE__ */ jsxs2("p", { children: [
+              /* @__PURE__ */ jsx2("bdi", { children: p.name }),
+              " \xB7 ",
+              t.question,
+              " ",
+              /* @__PURE__ */ jsx2("b", { children: item.paused ? t.resume : t.pause })
+            ] }),
+            /* @__PURE__ */ jsx2(
+              "button",
+              {
+                disabled: blocked,
+                onClick: () => run(async () => {
+                  ask(null);
+                  await client.toggle(p.name, item.id, !item.paused);
+                  await q.refetch({ throwOnError: true });
+                }),
+                children: t.confirm
+              }
+            ),
+            /* @__PURE__ */ jsx2("button", { onClick: () => ask(null), children: t.cancel })
+          ] }) : /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => ask(item), children: item.paused ? t.resume : t.pause }) }) : /* @__PURE__ */ jsxs2("div", { className: "tabs", children: [
+            item.preview && /* @__PURE__ */ jsx2(
+              "button",
+              {
+                onClick: () => show(preview === item.id ? null : item.id),
+                children: t.view
+              }
+            ),
+            item.sessionId && /* @__PURE__ */ jsx2(
+              "button",
+              {
+                onClick: () => run(() => client.reveal(p.name, kind, item)),
+                children: t.source
+              }
+            )
+          ] }),
+          preview === item.id && /* @__PURE__ */ jsx2("pre", { dir: "auto", children: String(item.preview) })
+        ] }, item.id)
+      }
+    )
   ] });
 }
 function List({ rows, render, t }) {
@@ -1079,7 +1169,7 @@ function App({ service, page = false }) {
   const lang = locale(settings.language, useI18n().locale, navigator.language), t = strings[lang], rtl = ["fa", "ar"].includes(lang);
   const [target, select] = useState2(null), [query, search] = useState2(""), [scope, filter] = useState2(""), [options, configure] = useState2(false), [compact, shrink] = useState2(false), [problem, fail] = useState2(false), [blocked, block] = useState2(false), lock = useRef(false);
   const data = useQuery({
-    queryKey: [id, "roster", connection],
+    queryKey: [id, "roster", connection, "followup48"],
     enabled: connection === "local",
     queryFn: () => read(api),
     refetchInterval: 2e4,
@@ -1109,6 +1199,7 @@ function App({ service, page = false }) {
     }
   }, [connection]);
   const assigned = people.find((p) => p.name === target?.profile);
+  const now = Date.now();
   const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
   const flip = (k, byDefault) => save({ folds: { ...settings.folds, [k]: !fold(k, byDefault) } });
   const run = async (fn) => {
@@ -1136,7 +1227,7 @@ function App({ service, page = false }) {
     void data.refetch();
   });
   const show = (p, kind) => {
-    select({ profile: p.name, kind });
+    select({ profile: p?.name ?? null, kind });
     fail(false);
     shrink(false);
   };
@@ -1172,7 +1263,7 @@ function App({ service, page = false }) {
               ] })
             ] }),
             s.unread && /* @__PURE__ */ jsx2("span", { className: "number", children: "\u25CF" }),
-            s.status !== "idle" && /* @__PURE__ */ jsx2(Mark, { t, state: s.status })
+            s.status !== "idle" ? /* @__PURE__ */ jsx2(Mark, { t, state: s.status }) : queue(s, now) === "waiting" ? /* @__PURE__ */ jsx2("span", { className: "waiting", title: t.reply, children: "\u21A9" }) : queue(s, now) === "busy" ? /* @__PURE__ */ jsx2(Mark, { t, state: "busy" }) : null
           ]
         }
       ),
@@ -1187,16 +1278,49 @@ function App({ service, page = false }) {
       )
     ] }, k);
   }
-  const actions = (p) => /* @__PURE__ */ jsx2("div", { className: "actions", children: kinds.map((kind, i) => /* @__PURE__ */ jsxs2(
+  const actions = /* @__PURE__ */ jsx2("div", { className: "global-tools", role: "group", "aria-label": t.controls, children: kinds.map((kind, i) => /* @__PURE__ */ jsxs2(
     "button",
     {
-      "aria-pressed": assigned === p && target.kind === kind,
-      className: assigned === p && target.kind === kind ? "selected" : "",
-      onClick: () => show(p, kind),
+      title: t[kind],
+      "aria-label": t[kind],
+      "aria-pressed": target?.kind === kind,
+      className: target?.kind === kind ? "selected" : "",
+      disabled: blocked || !people.length,
+      onClick: () => {
+        if (target?.kind === kind) {
+          goHome();
+          return;
+        }
+        show(
+          kind === "create" ? assigned || people.find((p) => p.name === profile) || people[0] : null,
+          kind
+        );
+      },
       children: [
-        ["\u2709", "\u25A4", "\u25F7", "\uFF0B"][i],
-        " ",
-        t[kind]
+        /* @__PURE__ */ jsx2(
+          "svg",
+          {
+            "aria-hidden": "true",
+            viewBox: "0 0 24 24",
+            stroke: "currentColor",
+            fill: "none",
+            strokeWidth: "1.7",
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            children: /* @__PURE__ */ jsx2(
+              "path",
+              {
+                d: [
+                  "M3 5h18v14H3z M3 6l9 7 9-7",
+                  "M6 3h8l5 5v13H6z M14 3v6h5 M9 13h7 M9 17h5",
+                  "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2",
+                  "M12 4v16 M4 12h16"
+                ][i]
+              }
+            )
+          }
+        ),
+        /* @__PURE__ */ jsx2("span", { children: kind === "create" ? t.shortNew : t[kind] })
       ]
     },
     kind
@@ -1264,14 +1388,11 @@ function App({ service, page = false }) {
           }
         )
       ] }),
-      expanded && /* @__PURE__ */ jsxs2("div", { className: "tree", children: [
-        actions(p),
-        p.failed ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
-          t.failed,
-          " \xB7 ",
-          t.retry
-        ] }) : p.folders.map((f) => folder(p, f))
-      ] })
+      expanded && /* @__PURE__ */ jsx2("div", { className: "tree", children: p.failed ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
+        t.failed,
+        " \xB7 ",
+        t.retry
+      ] }) : p.folders.map((f) => folder(p, f)) })
     ] }, k);
   }
   const flat = recentSessions(people);
@@ -1279,8 +1400,8 @@ function App({ service, page = false }) {
     pinned: flat.filter(
       ({ p, s }) => settings.pins.includes(key(p.name, s.id))
     ),
-    running: flat.filter(({ s }) => s.status === "busy"),
-    waiting: flat.filter(({ s }) => s.status === "waiting")
+    running: flat.filter(({ s }) => queue(s, now) === "busy"),
+    waiting: flat.filter(({ s }) => queue(s, now) === "waiting")
   };
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) => !query || [p.name, s.title, p.folders.find((f) => f.items.includes(s))?.name].join(" ").toLowerCase().includes(query.toLowerCase())
@@ -1300,6 +1421,7 @@ function App({ service, page = false }) {
       "button",
       {
         className: "line full " + (scope === k ? "selected" : ""),
+        title: k === "waiting" ? t.reply : t[k],
         onClick: () => filter(scope === k ? "" : k),
         children: [
           /* @__PURE__ */ jsx2("span", { className: ["accent", "busy", "waiting"][i], children: ["\u2606", "\u25CF", "\u25C6"][i] }),
@@ -1311,6 +1433,7 @@ function App({ service, page = false }) {
     )) }),
     query || scope ? /* @__PURE__ */ jsxs2(Fragment, { children: [
       /* @__PURE__ */ jsx2("button", { onClick: goHome, children: t.all }),
+      scope === "waiting" && /* @__PURE__ */ jsx2("div", { className: "note", children: /* @__PURE__ */ jsx2("small", { children: t.reply }) }),
       !matches.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
       /* @__PURE__ */ jsx2(
         List,
@@ -1323,29 +1446,45 @@ function App({ service, page = false }) {
       )
     ] }) : people.map(branch)
   ] });
-  const view = assigned ? /* @__PURE__ */ jsxs2(Fragment, { children: [
+  const view = target ? /* @__PURE__ */ jsxs2(Fragment, { children: [
     /* @__PURE__ */ jsxs2("button", { className: "line", onClick: goHome, children: [
       rtl ? "\u2192" : "\u2190",
       " ",
-      /* @__PURE__ */ jsx2("bdi", { children: assigned.name }),
-      " / ",
+      t.back,
+      " \xB7 ",
       t[target.kind]
     ] }),
-    actions(assigned),
-    /* @__PURE__ */ jsx2(
-      Resources,
+    /* @__PURE__ */ jsxs2(
+      "select",
       {
-        client,
-        kind: target.kind,
-        p: assigned,
-        t,
-        run,
-        open,
-        create,
-        blocked
-      },
-      key(assigned.name, target.kind)
-    )
+        "aria-label": t.profiles,
+        disabled: blocked,
+        value: target.profile ?? "",
+        onChange: (e) => select({ ...target, profile: e.target.value || null }),
+        children: [
+          target.kind !== "create" && /* @__PURE__ */ jsx2("option", { value: "", children: t.all }),
+          people.map((p) => /* @__PURE__ */ jsx2("option", { value: p.name, children: p.name }, p.name))
+        ]
+      }
+    ),
+    target.profile && !assigned ? /* @__PURE__ */ jsx2("div", { className: "note", children: t.failed }) : (assigned ? [assigned] : people).map((p) => /* @__PURE__ */ jsxs2("div", { className: "section", children: [
+      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
+        /* @__PURE__ */ jsx2("bdi", { className: "accent clip flex", children: p.name }),
+        target.kind === "create" && /* @__PURE__ */ jsx2("small", { children: t.project })
+      ] }),
+      /* @__PURE__ */ jsx2(
+        Resources,
+        {
+          client,
+          kind: target.kind,
+          p,
+          t,
+          run,
+          create,
+          blocked
+        }
+      )
+    ] }, key(p.name, target.kind)))
   ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people, t, go }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
     "button",
     {
@@ -1479,6 +1618,7 @@ function App({ service, page = false }) {
             )
           ] })
         ] }),
+        (!page || target) && connection === "local" && actions,
         problem && /* @__PURE__ */ jsxs2("div", { className: "note error", role: "alert", children: [
           t.failed,
           /* @__PURE__ */ jsx2("button", { onClick: () => fail(false), children: "\xD7" })

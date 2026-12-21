@@ -16,7 +16,8 @@ hermes plugins install NikolayGusev-astra/simurgh-hermes --enable
 
 - Click a profile to return to the last known chat, or use the arrow to inspect its projects. Use **+** for a project or **New session** to choose one. Hermes owns the chat and its draft.
 - Search titles or project names. Stars are personal Simurgh shortcuts. Open Overview to explore the thirty feathers; hover or focus one to check the destination. Use Enter to open. Large teams are paginated.
-- Expand a profile for Inbox, Artifacts and Cron. Confirm a schedule change only after checking the profile and job. The refresh button retries failed reads.
+- Use the toolbar above search for Inbox, Artifacts, Cron or a new chat. Filter by profile; for new chats pick the profile and project. Check the owner and job before confirming any schedule change.
+- Needs me includes recent agent replies for 48 hours after sending, even if opened. Sending a reply moves the chat to Running. Explicit input requests remain until resolved. To distinguish turns, the plugin requests the latest four rows of changed, recent local chats via the local SDK. Only the role and time are cached in memory for this check, not the text. Automated runs are excluded from this reminder.
 - Settings → Theme and Hermes Appearance use one theme selector for the panel and chats. Simurgh and Simurgh // SIGNAL support light and dark. Installation does not change the current theme. Switch to a built-in theme before uninstalling. Language follows Hermes, then the OS, then English. Arabic and Persian use RTL.
 
 ## Privacy and removal
