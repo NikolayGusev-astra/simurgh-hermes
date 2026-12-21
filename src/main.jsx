@@ -14,7 +14,15 @@ import {
 import { adapter } from "./adapter.mjs";
 import { resources } from "./resources.mjs";
 import { strings } from "./strings.mjs";
-import { key, locale, activity, buckets, destination } from "./model.mjs";
+import {
+  key,
+  locale,
+  activity,
+  buckets,
+  destination,
+  recentProfiles,
+  recentSessions,
+} from "./model.mjs";
 import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
 import { css } from "./style.mjs";
@@ -199,7 +207,7 @@ function App({ service, page = false }) {
     staleTime: 6000,
     gcTime: 30000,
   });
-  const people = (data.data || []).map((p) => {
+  const people = recentProfiles(data.data || []).map((p) => {
     const folders = buckets(p, t.none),
       session = destination(p, settings.last[key(p.name)]),
       project = folders.find((f) => f.items.includes(session))?.name;
@@ -411,7 +419,7 @@ function App({ service, page = false }) {
       </div>
     );
   }
-  const flat = people.flatMap((p) => p.sessions.map((s) => ({ p, s })));
+  const flat = recentSessions(people);
   const lists = {
     pinned: flat.filter(({ p, s }) =>
       settings.pins.includes(key(p.name, s.id)),

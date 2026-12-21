@@ -10,6 +10,25 @@ export function activity(items) {
     "idle",
   );
 }
+// SDK timestamps describe message activity, not the last click in the sidebar.
+function stamp(row) {
+  const n = Number(row?.updated);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+export function recentProfiles(rows) {
+  return rows
+    .map((p, slot) => ({
+      ...p,
+      slot,
+      sessions: [...p.sessions].sort((a, b) => stamp(b) - stamp(a)),
+    }))
+    .sort((a, b) => stamp(b.sessions[0]) - stamp(a.sessions[0]));
+}
+export function recentSessions(people) {
+  return people
+    .flatMap((p) => p.sessions.map((s) => ({ p, s })))
+    .sort((a, b) => stamp(b.s) - stamp(a.s));
+}
 export function buckets(data, none) {
   const all = new Map(
     data.projects.map((p) => [String(p.id), { ...p, items: [] }]),
@@ -20,7 +39,9 @@ export function buckets(data, none) {
     if (!all.has(id)) all.set(id, { id, name: id, items: [], unknown: true });
     all.get(id).items.push(row);
   }
-  return [...all.values()];
+  return [...all.values()].sort(
+    (a, b) => stamp(b.items[0]) - stamp(a.items[0]),
+  );
 }
 export function locale(choice, hermes, system) {
   for (const v of [choice, hermes, system]) {

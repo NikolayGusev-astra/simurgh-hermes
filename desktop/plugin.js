@@ -624,6 +624,20 @@ function activity(items) {
     "idle"
   );
 }
+function stamp(row) {
+  const n = Number(row?.updated);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function recentProfiles(rows) {
+  return rows.map((p, slot) => ({
+    ...p,
+    slot,
+    sessions: [...p.sessions].sort((a, b) => stamp(b) - stamp(a))
+  })).sort((a, b) => stamp(b.sessions[0]) - stamp(a.sessions[0]));
+}
+function recentSessions(people) {
+  return people.flatMap((p) => p.sessions.map((s) => ({ p, s }))).sort((a, b) => stamp(b.s) - stamp(a.s));
+}
 function buckets(data, none) {
   const all = new Map(
     data.projects.map((p) => [String(p.id), { ...p, items: [] }])
@@ -634,7 +648,9 @@ function buckets(data, none) {
     if (!all.has(id2)) all.set(id2, { id: id2, name: id2, items: [], unknown: true });
     all.get(id2).items.push(row);
   }
-  return [...all.values()];
+  return [...all.values()].sort(
+    (a, b) => stamp(b.items[0]) - stamp(a.items[0])
+  );
 }
 function locale(choice, hermes, system) {
   for (const v of [choice, hermes, system]) {
@@ -676,13 +692,14 @@ function Mark({ state, t, full = false }) {
 function Bird({ people, t, go, mini = false }) {
   const [hot, set] = useState(null), [bottom, place] = useState(false);
   const current = people.find((p) => p.name === hot);
+  const fixed = [...people].sort((a, b) => a.slot - b.slot);
   const slots = [1, 2, 3, 4, 5, 0].map(
-    (n, i) => people[people.length === 6 ? n : i % people.length]
+    (n, i) => fixed[fixed.length === 6 ? n : i % fixed.length]
   );
   const count = Math.ceil(people.length / 6);
   const [index, page] = useState(0);
   const segment = index < count ? index : 0;
-  const shown = people.slice(segment * 6, segment * 6 + 6);
+  const shown = fixed.slice(segment * 6, segment * 6 + 6);
   const targets = people.length > 6 ? slots.map((_, i) => shown[i % shown.length]) : slots;
   const svg = /* @__PURE__ */ jsxs(
     "svg",
@@ -802,7 +819,7 @@ function Bird({ people, t, go, mini = false }) {
       },
       n
     )) }),
-    /* @__PURE__ */ jsx("div", { className: "roster", children: shown.map((p) => /* @__PURE__ */ jsxs(
+    /* @__PURE__ */ jsx("div", { className: "roster", children: people.filter((p) => shown.includes(p)).map((p) => /* @__PURE__ */ jsxs(
       "button",
       {
         className: "line " + (hot === p.name ? "selected" : ""),
@@ -1070,7 +1087,7 @@ function App({ service, page = false }) {
     staleTime: 6e3,
     gcTime: 3e4
   });
-  const people = (data.data || []).map((p) => {
+  const people = recentProfiles(data.data || []).map((p) => {
     const folders = buckets(p, t.none), session = destination(p, settings.last[key(p.name)]), project = folders.find((f) => f.items.includes(session))?.name;
     return {
       ...p,
@@ -1257,7 +1274,7 @@ function App({ service, page = false }) {
       ] })
     ] }, k);
   }
-  const flat = people.flatMap((p) => p.sessions.map((s) => ({ p, s })));
+  const flat = recentSessions(people);
   const lists = {
     pinned: flat.filter(
       ({ p, s }) => settings.pins.includes(key(p.name, s.id))

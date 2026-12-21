@@ -12,13 +12,14 @@ export function Bird({ people, t, go, mini = false }) {
   const [hot, set] = useState(null),
     [bottom, place] = useState(false);
   const current = people.find((p) => p.name === hot);
+  const fixed = [...people].sort((a, b) => a.slot - b.slot);
   const slots = [1, 2, 3, 4, 5, 0].map(
-    (n, i) => people[people.length === 6 ? n : i % people.length],
+    (n, i) => fixed[fixed.length === 6 ? n : i % fixed.length],
   );
   const count = Math.ceil(people.length / 6);
   const [index, page] = useState(0);
   const segment = index < count ? index : 0;
-  const shown = people.slice(segment * 6, segment * 6 + 6);
+  const shown = fixed.slice(segment * 6, segment * 6 + 6);
   const targets =
     people.length > 6 ? slots.map((_, i) => shown[i % shown.length]) : slots;
   const svg = (
@@ -151,19 +152,21 @@ export function Bird({ people, t, go, mini = false }) {
         </div>
       )}
       <div className="roster">
-        {shown.map((p) => (
-          <button
-            className={"line " + (hot === p.name ? "selected" : "")}
-            key={p.name}
-            onMouseEnter={() => set(p.name)}
-            onMouseLeave={() => set(null)}
-            onClick={() => go(p)}
-            title={p.session?.title || t.create}
-          >
-            <bdi className="clip flex">{p.name}</bdi>
-            <Mark state={p.status} t={t} full />
-          </button>
-        ))}
+        {people
+          .filter((p) => shown.includes(p))
+          .map((p) => (
+            <button
+              className={"line " + (hot === p.name ? "selected" : "")}
+              key={p.name}
+              onMouseEnter={() => set(p.name)}
+              onMouseLeave={() => set(null)}
+              onClick={() => go(p)}
+              title={p.session?.title || t.create}
+            >
+              <bdi className="clip flex">{p.name}</bdi>
+              <Mark state={p.status} t={t} full />
+            </button>
+          ))}
       </div>
     </div>
   );
