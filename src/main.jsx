@@ -28,6 +28,7 @@ import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
 import { projectQueue, dueAt, markReply } from "./followup.mjs";
 import { sessionText, matchesSession, profileLabel } from "./identity.mjs";
+import { requests, nextRequest, checkWaiting } from "./attention.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -248,14 +249,20 @@ function App({ service, page = false }) {
       clearTimeout(timer);
       timer = setTimeout(() => void refetch({ cancelRefetch: false }), 350);
     }
+    const subscriptions=['clarify.request','approval.request','clarify.resolved','approval.resolved','turn.completed'].map(type=>host.onEvent?.(type,update));
     const off = host.state.busyBySession?.listen?.(update);
     const stop = host.state.awaitingResponse?.listen?.(update);
     return () => {
       clearTimeout(timer);
+      subscriptions.forEach(dispose=>dispose?.());
       off?.();
       stop?.();
     };
   }, [connection, refetch]);
+  // One shared lightweight poll for pane and overview. No transcript reads on this path.
+  useQuery({queryKey:[id,'attention',connection],enabled:connection==='local'&&!!data.data?.some(p=>p.sessions.some(s=>s.status==='waiting'||s.status==='busy')),
+    queryFn:async()=>{guard();if(await checkWaiting(api,data.data||[])){guard();await refetch({cancelRefetch:false})}return true},
+    refetchInterval:3000,refetchIntervalInBackground:true,retry:false,staleTime:2000,gcTime:0});
   const people = recentProfiles(data.data || []).map((p) => {
     p.sessions = p.sessions.map((s) =>
       projectQueue(s, p.name, settings.dismissed, now),
@@ -288,6 +295,9 @@ function App({ service, page = false }) {
       filter("");
     }
   }, [connection]);
+  const pending=connection==='local'?requests(people):[];
+  const urgent=nextRequest(pending,profile,focus);
+  const alertLabel=urgent?`${t.urgent} (${pending.length}) · ${urgent.p.label} / ${urgent.s.title||t.untitled}`:t.overview;
   const assigned = people.find((p) => p.name === target?.profile);
 
   const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
@@ -330,6 +340,8 @@ function App({ service, page = false }) {
       : p.session
         ? open(p, p.session.id)
         : show(p, "create");
+  const jump=()=>{if(urgent)return open(urgent.p,urgent.s.id)};
+  const birds=people.map(p=>{const target=pending.find(item=>item.p===p);return target?{...p,session:target.s,project:p.folders.find(f=>f.items.includes(target.s))?.name}:p});
   const goHome = () => {
     select(null);
     filter("");
@@ -584,7 +596,7 @@ function App({ service, page = false }) {
       settings.pins.includes(key(p.name, s.id)),
     ),
     running: flat.filter(({ s }) => s.queue === "busy"),
-    waiting: flat.filter(({ s }) => s.queue === "waiting"),
+    waiting: [...pending,...flat.filter(({ s }) => s.status!=="waiting" && s.queue === "waiting")],
   };
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) =>
@@ -683,7 +695,7 @@ function App({ service, page = false }) {
       )}
     </>
   ) : page ? (
-    <Bird people={people} t={t} go={go} />
+    <Bird people={birds} t={t} go={go} alert={urgent?{label:alertLabel,jump,count:pending.length}:null} />
   ) : compact ? (
     <div className="compact">
       {people.map((p) => (
@@ -718,14 +730,17 @@ function App({ service, page = false }) {
       <div className="head">
         <button
           className="logo"
-          title={t.overview}
+          title={alertLabel}
+          aria-label={alertLabel}
           onClick={() => {
+            if(urgent)return jump();
             goHome();
             if (!page) host.navigate(path);
           }}
         >
-          <Bird mini people={people} t={t} go={go} />
+          <Bird mini people={birds} t={t} go={go} alert={urgent}/>
           <span>{t.name}</span>
+          {urgent&&<b className="alarm-count" role="status">{pending.length}</b>}
         </button>
         <div className="end" />
         <button

@@ -1,5 +1,6 @@
 export const strings = {
   ru: {
+    urgent:"Нужен ответ",
 copyId:"Скопировать ID сеанса", copyLink:"клик: скопировать ссылку с профилем", idCopied:"ID сеанса скопирован", linkCopied:"Ссылка на сеанс скопирована", copyError:"Не удалось скопировать",
 dismiss:"Отметить как прочитанное", restore:"Вернуть в «Ждут меня»", undo:"Отменить", incomplete:"Часть профилей не загрузилась. Счётчики неполные.",
     shortNew: "Новый", reply: "Ответы агента остаются здесь 48 часов, даже после просмотра. Вопросы, требующие подтверждения, остаются до решения.",read:"Прочитано",unread:"Непрочитано",
@@ -62,6 +63,7 @@ dismiss:"Отметить как прочитанное", restore:"Вернут�
     untitled: "Без названия",
   },
   en: {
+    urgent:"Input required",
 copyId:"Copy session ID", copyLink:"click: copy profile link", idCopied:"Session ID copied", linkCopied:"Session link copied", copyError:"Copy failed",
 dismiss:"Mark as read", restore:"Restore to Needs me", undo:"Undo", incomplete:"Some profiles failed to load. Counts are partial.",
     shortNew: "New", reply: "Replies stay here for 48 hours, even after reading. Explicit requests for input stay until resolved.",read:"Read",unread:"Unread",
@@ -124,6 +126,7 @@ dismiss:"Mark as read", restore:"Restore to Needs me", undo:"Undo", incomplete:"
     untitled: "Untitled",
   },
   ar: {
+    urgent:"مطلوب رد",
 copyId:"نسخ معرّف الجلسة", copyLink:"نقرة لنسخ رابط الجلسة مع الملف الشخصي", idCopied:"تم نسخ معرّف الجلسة", linkCopied:"تم نسخ رابط الجلسة", copyError:"تعذّر النسخ",
 dismiss:"وضع علامة مقروء", restore:"إعادة إلى قائمة الانتظار", undo:"تراجع", incomplete:"تعذّر تحميل بعض الملفات. الأعداد غير مكتملة.",
     shortNew: "جديد", reply: "تبقى الردود هنا 48 ساعة حتى بعد قراءتها. تبقى طلبات التأكيد حتى تتخذ قرارك.",read:"مقروء",unread:"غير مقروء",
@@ -186,6 +189,7 @@ dismiss:"وضع علامة مقروء", restore:"إعادة إلى قائمة ا
     untitled: "بلا عنوان",
   },
   fa: {
+    urgent:"نیاز به پاسخ",
 copyId:"کپی شناسه نشست", copyLink:"کلیک برای کپی پیوند با پروفایل", idCopied:"شناسه نشست کپی شد", linkCopied:"پیوند نشست کپی شد", copyError:"کپی انجام نشد",
 dismiss:"علامت خوانده شده", restore:"بازگرداندن به فهرست انتظار", undo:"واگرد", incomplete:"بعضی پروفایل ها بارگیری نشدند. شمارش کامل نیست.",
     shortNew: "جدید", reply: "پاسخ\u200cها تا ۴۸ ساعت پس از ارسال، حتی بعد از خواندن، اینجا می\u200cمانند. درخواست تأیید تا زمان تصمیم باقی می\u200cماند.",read:"خوانده شده",unread:"خوانده نشده",

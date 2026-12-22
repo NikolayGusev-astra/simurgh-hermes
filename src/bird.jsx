@@ -24,7 +24,7 @@ function birdZones(shown, legacySix) {
   }
   return zones;
 }
-export function Bird({ people, t, go, mini = false }) {
+export function Bird({ people, t, go, mini = false, alert = null }) {
   const [hot, set] = useState(null),
     [bottom, place] = useState(false);
   const fixed = [...people].sort((a, b) => a.slot - b.slot);
@@ -119,7 +119,9 @@ export function Bird({ people, t, go, mini = false }) {
         strokeWidth="2"
         d="M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
       />
-      <circle pointerEvents="none" cx="226" cy="86" r="3" fill="var(--paper)" />
+      {alert?<g className="alarm-eyes" pointerEvents="none" aria-hidden="true">
+      {(mini?[199,241]:[212,228]).map(x=><g key={x}><circle cx={x} cy="87" r={mini?36:14} fill="#ff243c" opacity=".26"/><circle cx={x} cy="87" r={mini?19:6} stroke="#4f0112" strokeWidth="1.5" fill="#ff1740"/><circle cx={x-1} cy="85" r={mini?5:2} fill="#fff1dc"/></g>)}
+      </g>:<circle pointerEvents="none" cx="226" cy="86" r="3" fill="var(--paper)" />}
     </svg>
   );
   if (mini) return svg;
@@ -127,6 +129,7 @@ export function Bird({ people, t, go, mini = false }) {
     <div className="stage">
       <div className="sky">
         {svg}
+        {alert&&<button type="button" className="eye-target" onClick={alert.jump} aria-label={alert.label} title={alert.label}/>}
         {current && (
           <div
             role="tooltip"
@@ -142,6 +145,7 @@ export function Bird({ people, t, go, mini = false }) {
           </div>
         )}
       </div>
+      {alert&&<button className="urgent-action line full" onClick={alert.jump} title={alert.label}><b className="alarm-count">{alert.count}</b><span className="clip">{alert.label}</span></button>}
       <div className="motto">{t.motto}</div>
       <center>
         <small>{t.hint}</small>

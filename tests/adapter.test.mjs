@@ -94,6 +94,11 @@ test("service runs do not inflate Home; user and peer chats stay accessible", as
   assert.ok(sessions.every(s => s.projectId === null));
 });
 
+test('fast poll matches stored lineage, rejects other owners, drops answered prompts',async()=>{
+ const {api,live}=fixture(); await api.snapshot('work');
+ live.push({session_key:'tip',profile:'wrong',status:'waiting'},{session_key:'hidden',status:'waiting'});
+ assert.deepEqual(await api.waiting('work'),['tip']);live[0].status='working';assert.deepEqual(await api.waiting('work'),[]);
+});
 test("Desktop title precedence: explicit name, preview, then untitled", async () => {
   const { api, page } = fixture();
   page.sessions = [

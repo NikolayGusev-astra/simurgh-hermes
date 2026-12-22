@@ -1,5 +1,7 @@
 import { tracker } from "./followup.mjs";
+import {needsInput} from "./attention.mjs";
 export function adapter(host) {
+  const owners=new Map();
   const attachTurns = tracker();
   // A string cannot disambiguate equal profile names on different connections.
   // Never retarget an existing selection if the registry changes underneath it.
@@ -124,7 +126,7 @@ export function adapter(host) {
     const activity = new Map();
     const states = ["idle", "busy", "error", "waiting"];
     function priority(item) {
-      if (item.status === "waiting" || item.status === "needs-input") return 3;
+      if (needsInput(item.status)) return 3;
       if (item.status === "error") return 2;
       if (
         item.status === "working" ||
@@ -147,6 +149,7 @@ export function adapter(host) {
         Math.max(rank, activity.get(item.session_key) ?? 0),
       );
     }
+    const stored=new Map();
     const snapshotData = {
       projects: projects.map(({ id, name }) => ({ id, name })),
       sessions: rows.map((row) => {
@@ -155,6 +158,7 @@ export function adapter(host) {
           row._lineage_root_id,
           ...(row._lineage_ids ?? []),
         ];
+        for(const k of keys)if(valid(k))stored.set(k,row.id);
         const rank = keys.reduce(
           (best, key) => Math.max(best, activity.get(key) ?? 0),
           row.scheduler_owned ? 1 : 0,
@@ -187,6 +191,7 @@ export function adapter(host) {
         inline_images: false,
       }),
     );
+    owners.set(profile,stored);
     return snapshotData;
   }
 
@@ -239,6 +244,12 @@ export function adapter(host) {
   return {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
+    async waiting(profile){
+      const route=await resolve(profile),stored=owners.get(profile);
+      if(!stored)return [];
+      const live=await rpc(route,'session.active_list');
+      return live.sessions.filter(row=>needsInput(row.status)&&(row.profile==null||row.profile===route.targetProfile)&&stored.has(row.session_key)).map(row=>stored.get(row.session_key));
+    },
     open,
     create,
   };

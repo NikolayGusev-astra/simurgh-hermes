@@ -106,8 +106,41 @@ function tracker() {
   };
 }
 
+// src/attention.mjs
+var needsInput = (status) => status === "waiting" || status === "needs-input";
+function requests(people) {
+  return people.flatMap(
+    (p) => p.failed ? [] : p.sessions.filter((s) => needsInput(s.status)).map((s) => ({ p, s }))
+  ).sort((a, b) => b.s.updated - a.s.updated);
+}
+function nextRequest(rows, profile, focus) {
+  if (!rows.length) return;
+  const index = rows.findIndex(
+    ({ p, s }) => p.name === profile && s.id === focus
+  );
+  return rows[(index + 1) % rows.length];
+}
+async function checkWaiting(api, people) {
+  const active = people.filter(
+    (p) => !p.failed && p.sessions.some((s) => s.status === "busy" || needsInput(s.status))
+  );
+  const changes = await Promise.all(
+    active.map(async (p) => {
+      try {
+        const ids = new Set(await api.waiting(p.name));
+        const known = p.sessions.filter((s) => needsInput(s.status));
+        return ids.size !== known.length || known.some((s) => !ids.has(s.id));
+      } catch {
+        return false;
+      }
+    })
+  );
+  return changes.some(Boolean);
+}
+
 // src/adapter.mjs
 function adapter(host2) {
+  const owners = /* @__PURE__ */ new Map();
   const attachTurns = tracker();
   const pinned = /* @__PURE__ */ new Map();
   const valid = (value) => typeof value === "string" && value.trim() === value && value.length > 0;
@@ -199,7 +232,7 @@ function adapter(host2) {
     const activity2 = /* @__PURE__ */ new Map();
     const states = ["idle", "busy", "error", "waiting"];
     function priority(item) {
-      if (item.status === "waiting" || item.status === "needs-input") return 3;
+      if (needsInput(item.status)) return 3;
       if (item.status === "error") return 2;
       if (item.status === "working" || item.status === "starting" || busy[item.id] === true)
         return 1;
@@ -215,6 +248,7 @@ function adapter(host2) {
         Math.max(rank2, activity2.get(item.session_key) ?? 0)
       );
     }
+    const stored = /* @__PURE__ */ new Map();
     const snapshotData = {
       projects: projects.map(({ id: id2, name }) => ({ id: id2, name })),
       sessions: rows.map((row) => {
@@ -223,6 +257,7 @@ function adapter(host2) {
           row._lineage_root_id,
           ...row._lineage_ids ?? []
         ];
+        for (const k of keys) if (valid(k)) stored.set(k, row.id);
         const rank2 = keys.reduce(
           (best, key2) => Math.max(best, activity2.get(key2) ?? 0),
           row.scheduler_owned ? 1 : 0
@@ -250,6 +285,7 @@ function adapter(host2) {
         inline_images: false
       })
     );
+    owners.set(profile, stored);
     return snapshotData;
   }
   async function open(profile, id2) {
@@ -290,6 +326,12 @@ function adapter(host2) {
   return {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
+    async waiting(profile) {
+      const route = await resolve(profile), stored = owners.get(profile);
+      if (!stored) return [];
+      const live = await rpc(route, "session.active_list");
+      return live.sessions.filter((row) => needsInput(row.status) && (row.profile == null || row.profile === route.targetProfile) && stored.has(row.session_key)).map((row) => stored.get(row.session_key));
+    },
     open,
     create
   };
@@ -477,6 +519,7 @@ function resources(host2) {
 // src/strings.mjs
 var strings = {
   ru: {
+    urgent: "\u041D\u0443\u0436\u0435\u043D \u043E\u0442\u0432\u0435\u0442",
     copyId: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C ID \u0441\u0435\u0430\u043D\u0441\u0430",
     copyLink: "\u043A\u043B\u0438\u043A: \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0441\u0441\u044B\u043B\u043A\u0443 \u0441 \u043F\u0440\u043E\u0444\u0438\u043B\u0435\u043C",
     idCopied: "ID \u0441\u0435\u0430\u043D\u0441\u0430 \u0441\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D",
@@ -549,6 +592,7 @@ var strings = {
     untitled: "\u0411\u0435\u0437 \u043D\u0430\u0437\u0432\u0430\u043D\u0438\u044F"
   },
   en: {
+    urgent: "Input required",
     copyId: "Copy session ID",
     copyLink: "click: copy profile link",
     idCopied: "Session ID copied",
@@ -621,6 +665,7 @@ var strings = {
     untitled: "Untitled"
   },
   ar: {
+    urgent: "\u0645\u0637\u0644\u0648\u0628 \u0631\u062F",
     copyId: "\u0646\u0633\u062E \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062C\u0644\u0633\u0629",
     copyLink: "\u0646\u0642\u0631\u0629 \u0644\u0646\u0633\u062E \u0631\u0627\u0628\u0637 \u0627\u0644\u062C\u0644\u0633\u0629 \u0645\u0639 \u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0634\u062E\u0635\u064A",
     idCopied: "\u062A\u0645 \u0646\u0633\u062E \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062C\u0644\u0633\u0629",
@@ -693,6 +738,7 @@ var strings = {
     untitled: "\u0628\u0644\u0627 \u0639\u0646\u0648\u0627\u0646"
   },
   fa: {
+    urgent: "\u0646\u06CC\u0627\u0632 \u0628\u0647 \u067E\u0627\u0633\u062E",
     copyId: "\u06A9\u067E\u06CC \u0634\u0646\u0627\u0633\u0647 \u0646\u0634\u0633\u062A",
     copyLink: "\u06A9\u0644\u06CC\u06A9 \u0628\u0631\u0627\u06CC \u06A9\u067E\u06CC \u067E\u06CC\u0648\u0646\u062F \u0628\u0627 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644",
     idCopied: "\u0634\u0646\u0627\u0633\u0647 \u0646\u0634\u0633\u062A \u06A9\u067E\u06CC \u0634\u062F",
@@ -864,7 +910,7 @@ function birdZones(shown, legacySix) {
   }
   return zones;
 }
-function Bird({ people, t, go, mini = false }) {
+function Bird({ people, t, go, mini = false, alert = null }) {
   const [hot, set] = useState(null), [bottom, place] = useState(false);
   const fixed = [...people].sort((a, b) => a.slot - b.slot);
   const count = Math.ceil(fixed.length / PAGE_SIZE);
@@ -953,7 +999,11 @@ function Bird({ people, t, go, mini = false }) {
             d: "M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
           }
         ),
-        /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" })
+        alert ? /* @__PURE__ */ jsx("g", { className: "alarm-eyes", pointerEvents: "none", "aria-hidden": "true", children: (mini ? [199, 241] : [212, 228]).map((x) => /* @__PURE__ */ jsxs("g", { children: [
+          /* @__PURE__ */ jsx("circle", { cx: x, cy: "87", r: mini ? 36 : 14, fill: "#ff243c", opacity: ".26" }),
+          /* @__PURE__ */ jsx("circle", { cx: x, cy: "87", r: mini ? 19 : 6, stroke: "#4f0112", strokeWidth: "1.5", fill: "#ff1740" }),
+          /* @__PURE__ */ jsx("circle", { cx: x - 1, cy: "85", r: mini ? 5 : 2, fill: "#fff1dc" })
+        ] }, x)) }) : /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" })
       ]
     }
   );
@@ -961,6 +1011,7 @@ function Bird({ people, t, go, mini = false }) {
   return /* @__PURE__ */ jsxs("div", { className: "stage", children: [
     /* @__PURE__ */ jsxs("div", { className: "sky", children: [
       svg,
+      alert && /* @__PURE__ */ jsx("button", { type: "button", className: "eye-target", onClick: alert.jump, "aria-label": alert.label, title: alert.label }),
       current && /* @__PURE__ */ jsxs(
         "div",
         {
@@ -977,6 +1028,10 @@ function Bird({ people, t, go, mini = false }) {
           ]
         }
       )
+    ] }),
+    alert && /* @__PURE__ */ jsxs("button", { className: "urgent-action line full", onClick: alert.jump, title: alert.label, children: [
+      /* @__PURE__ */ jsx("b", { className: "alarm-count", children: alert.count }),
+      /* @__PURE__ */ jsx("span", { className: "clip", children: alert.label })
     ] }),
     /* @__PURE__ */ jsx("div", { className: "motto", children: t.motto }),
     /* @__PURE__ */ jsx("center", { children: /* @__PURE__ */ jsx("small", { children: t.hint }) }),
@@ -1147,6 +1202,9 @@ function matchesSession(profile, s, folder, query) {
 
 // src/style.mjs
 var css = `
+.smg .logo:has(.alarm-count) .alarm-eyes{filter:drop-shadow(0 0 7px #ff1234)}.smg .alarm-eyes{animation:smg-alert 1.25s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
+@keyframes smg-alert{0%,100%{opacity:1}50%{opacity:.23}}@media(prefers-reduced-motion:reduce){.smg .alarm-eyes{animation:none}}
+
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
 .smg[data-theme=signal]{--round:1px;font-family:ui-monospace,monospace}
@@ -1334,14 +1392,33 @@ function App({ service, page = false }) {
       clearTimeout(timer);
       timer = setTimeout(() => void refetch({ cancelRefetch: false }), 350);
     }
+    const subscriptions = ["clarify.request", "approval.request", "clarify.resolved", "approval.resolved", "turn.completed"].map((type) => host.onEvent?.(type, update));
     const off = host.state.busyBySession?.listen?.(update);
     const stop = host.state.awaitingResponse?.listen?.(update);
     return () => {
       clearTimeout(timer);
+      subscriptions.forEach((dispose) => dispose?.());
       off?.();
       stop?.();
     };
   }, [connection, refetch]);
+  useQuery({
+    queryKey: [id, "attention", connection],
+    enabled: connection === "local" && !!data.data?.some((p) => p.sessions.some((s) => s.status === "waiting" || s.status === "busy")),
+    queryFn: async () => {
+      guard();
+      if (await checkWaiting(api, data.data || [])) {
+        guard();
+        await refetch({ cancelRefetch: false });
+      }
+      return true;
+    },
+    refetchInterval: 3e3,
+    refetchIntervalInBackground: true,
+    retry: false,
+    staleTime: 2e3,
+    gcTime: 0
+  });
   const people = recentProfiles(data.data || []).map((p) => {
     p.sessions = p.sessions.map(
       (s) => projectQueue(s, p.name, settings.dismissed, now)
@@ -1367,6 +1444,9 @@ function App({ service, page = false }) {
       filter("");
     }
   }, [connection]);
+  const pending = connection === "local" ? requests(people) : [];
+  const urgent = nextRequest(pending, profile, focus);
+  const alertLabel = urgent ? `${t.urgent} (${pending.length}) \xB7 ${urgent.p.label} / ${urgent.s.title || t.untitled}` : t.overview;
   const assigned = people.find((p) => p.name === target?.profile);
   const fold = (k, byDefault = false) => settings.folds[k] ?? byDefault;
   const flip = (k, byDefault) => save({ folds: { ...settings.folds, [k]: !fold(k, byDefault) } });
@@ -1400,6 +1480,13 @@ function App({ service, page = false }) {
     shrink(false);
   };
   const go = (p) => p.failed ? data.refetch() : p.session ? open(p, p.session.id) : show(p, "create");
+  const jump = () => {
+    if (urgent) return open(urgent.p, urgent.s.id);
+  };
+  const birds = people.map((p) => {
+    const target2 = pending.find((item) => item.p === p);
+    return target2 ? { ...p, session: target2.s, project: p.folders.find((f) => f.items.includes(target2.s))?.name } : p;
+  });
   const goHome = () => {
     select(null);
     filter("");
@@ -1634,7 +1721,7 @@ Shift + ${t.copyLink}`,
       ({ p, s }) => settings.pins.includes(key(p.name, s.id))
     ),
     running: flat.filter(({ s }) => s.queue === "busy"),
-    waiting: flat.filter(({ s }) => s.queue === "waiting")
+    waiting: [...pending, ...flat.filter(({ s }) => s.status !== "waiting" && s.queue === "waiting")]
   };
   const matches = (lists[scope] || flat).filter(
     ({ p, s }) => !query || matchesSession(
@@ -1723,7 +1810,7 @@ Shift + ${t.copyLink}`,
         }
       )
     ] }, key(p.name, target.kind)))
-  ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people, t, go }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
+  ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people: birds, t, go, alert: urgent ? { label: alertLabel, jump, count: pending.length } : null }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
     "button",
     {
       title: `${p.label}: ${t[p.status]}`,
@@ -1750,14 +1837,17 @@ Shift + ${t.copyLink}`,
             "button",
             {
               className: "logo",
-              title: t.overview,
+              title: alertLabel,
+              "aria-label": alertLabel,
               onClick: () => {
+                if (urgent) return jump();
                 goHome();
                 if (!page) host.navigate(path);
               },
               children: [
-                /* @__PURE__ */ jsx2(Bird, { mini: true, people, t, go }),
-                /* @__PURE__ */ jsx2("span", { children: t.name })
+                /* @__PURE__ */ jsx2(Bird, { mini: true, people: birds, t, go, alert: urgent }),
+                /* @__PURE__ */ jsx2("span", { children: t.name }),
+                urgent && /* @__PURE__ */ jsx2("b", { className: "alarm-count", role: "status", children: pending.length })
               ]
             }
           ),
