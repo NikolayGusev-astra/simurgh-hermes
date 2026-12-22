@@ -250,3 +250,68 @@ test("no default fallback for unavailable projects or wrong create receipt", asy
   assert.equal(actions.at(-1), "release");
   assert.ok(!actions.includes("new"));
 });
+
+for (const visibility of [{}, { archived: true }, { hidden: true }]) {
+  test(`shared gateway: lineage collision ${JSON.stringify(visibility)} is not a prompt`, async () => {
+    const { api, routes, host, page, live } = fixture();
+    routes[0].connectionId = "remote";
+    routes[0].mode = "remote";
+    const other = { profile: "default", id: "second", _lineage_ids: ["root"], ...visibility };
+    let reads = 0;
+    host.listPersistedSessions = async (route) => {
+      reads++;
+      return route.profile === "work" ? page : { sessions: [other] };
+    };
+    host.requestProfile = async (_, method) =>
+      method === "session.active_list" ? { sessions: live } : { projects: [] };
+    page.sessions.push({ profile: "worker", id: "unique" });
+    live.push({ session_key: "unique", status: "needs-input" });
+    const batch = new Map();
+    const work = await api.snapshot("work", batch);
+    const otherPage = await api.snapshot("default", batch);
+    assert.deepEqual(work.sessions.map(s => s.status), ["idle", "waiting"]);
+    assert.deepEqual(otherPage.sessions.map(s => s.status), visibility.archived || visibility.hidden ? [] : ["idle"]);
+    assert.deepEqual([...await api.liveStates("work")], [["unique", "waiting"]]);
+    assert.deepEqual([...await api.liveStates("default")], []);
+    assert.equal(reads, 2);
+    live[0].profile = "worker";
+    assert.equal((await api.liveStates("work")).get("tip"), "waiting");
+    assert.equal((await api.liveStates("default")).size, 0);
+    assert.equal((await api.snapshot("work")).sessions[0].status, "waiting");
+  });
+}
+
+test("duplicate runtimes or multiple local lineage owners cannot steal attention", async () => {
+  const { api, live, page } = fixture();
+  live.push({ id: "other", session_key: "root", status: "working" });
+  assert.equal((await api.snapshot("work")).sessions[0].status, "idle");
+  assert.equal((await api.liveStates("work")).size, 0);
+  live.pop();
+  page.sessions.push({ profile: "worker", id: "other", _lineage_ids: ["root"] });
+  assert.deepEqual((await api.snapshot("work")).sessions.map(s => s.status), ["idle", "idle"]);
+  assert.equal((await api.liveStates("work")).size, 0);
+});
+test("same ID in an archived peer blocks bare activity but not a scoped clarify", async () => {
+  const { api, page, host, routes, live } = fixture();
+  routes.push({ ...routes[1], profile: "peer", targetProfile: "peer" });
+  host.listPersistedSessions = async (route) => route.profile === "peer"
+    ? { sessions: [{ id: "tip", profile: "peer", archived: true }] } : page;
+  live[0] = { session_key: "tip", status: "working" };
+  assert.equal((await api.snapshot("work")).sessions[0].status, "idle");
+  live[0].status = "needs-input";
+  assert.equal((await api.liveStates("work")).size, 0);
+  live[0].profile = "worker";
+  assert.equal((await api.liveStates("work")).get("tip"), "waiting");
+  assert.equal((await api.snapshot("work")).sessions[0].status, "waiting");
+});
+
+test("a newly added or unreadable peer invalidates bare ownership", async () => {
+  const { api, routes, host, live, page } = fixture();
+  assert.equal((await api.snapshot("work")).sessions[0].status, "waiting");
+  routes.push({ ...routes[1], profile: "peer", targetProfile: "peer" });
+  assert.equal((await api.liveStates("work")).size, 0);
+  host.listPersistedSessions = async route => route.profile === "peer" ? { errors: ["offline"] } : page;
+  assert.equal((await api.snapshot("work")).sessions[0].status, "idle");
+  live[0].profile = "worker";
+  assert.equal((await api.liveStates("work")).get("tip"), "waiting");
+});

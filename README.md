@@ -12,6 +12,8 @@ Use a local Hermes Desktop with the profile-aware Plugin SDK. Install the reposi
 hermes plugins install NikolayGusev-astra/simurgh-hermes --enable
 ```
 
+The settings pane shows the installed version. Catalog installs stay pinned: use the Hermes plugin manager for updates. Only separately managed standalone installations with a local update helper show a two-hour auto-update switch and the last check. That optional helper contacts GitHub and verifies signed builds; it is not installed by the catalog or this package.
+
 ## Using the panel
 
 - Click a profile to return to the last known chat, or use the arrow to inspect its projects. Use **+** for a project or **New session** to choose one. Hermes owns the chat and its draft.

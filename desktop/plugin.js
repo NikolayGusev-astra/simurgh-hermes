@@ -1,5 +1,91 @@
+// src/updates.jsx
+import { useState, useEffect } from "react";
+
+// package.json
+var version = "0.1.12";
+
+// src/updates.jsx
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var labels = {
+  ru: ["\u0410\u0432\u0442\u043E\u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0435 \u043A\u0430\u0436\u0434\u044B\u0435 2 \u0447", "\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0438", "\u041F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043E"],
+  en: ["Auto-update every 2 hours", "Check failed", "Checked"],
+  ar: ["\u062A\u062D\u062F\u064A\u062B \u062A\u0644\u0642\u0627\u0626\u064A \u0643\u0644 \u0633\u0627\u0639\u062A\u064A\u0646", "\u0641\u0634\u0644 \u0627\u0644\u062A\u062D\u0642\u0642", "\u062A\u0645 \u0627\u0644\u062A\u062D\u0642\u0642"],
+  fa: ["\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0627\u0639\u062A", "\u0628\u0631\u0631\u0633\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", "\u0628\u0631\u0631\u0633\u06CC \u0634\u062F"]
+};
+function UpdateSettings({ files, lang }) {
+  const [info, set] = useState(null), [busy, lock] = useState(false);
+  const [label, failed, checked] = labels[lang] ?? labels.en;
+  useEffect(() => {
+    let done = false;
+    async function load() {
+      if (!files?.readText) return;
+      const flag = await files.readText("data", "updates-enabled.txt");
+      if (!flag.ok || !["on", "off"].includes(flag.text.trim())) return;
+      const status = await files.readText("data", "updates-status.json");
+      const data = status.ok ? JSON.parse(status.text) : {};
+      if (!done)
+        set({
+          on: flag.text.trim() === "on",
+          at: data.at,
+          error: data.ok === false
+        });
+    }
+    load().catch(() => {
+    });
+    return () => {
+      done = true;
+    };
+  }, [files]);
+  async function change(on) {
+    lock(true);
+    try {
+      const value = on ? "on" : "off";
+      const result = await files.writeText(
+        "data",
+        "updates-enabled.txt",
+        value
+      );
+      const verify = await files.readText("data", "updates-enabled.txt");
+      if (!result.ok || !verify.ok || verify.text !== value) throw Error();
+      set({ ...info, on });
+    } catch {
+      set({ ...info, error: true });
+    } finally {
+      lock(false);
+    }
+  }
+  return /* @__PURE__ */ jsxs("div", { style: { flexBasis: "100%", fontSize: "12px" }, children: [
+    /* @__PURE__ */ jsxs("bdi", { children: [
+      "Simurgh ",
+      version
+    ] }),
+    info && /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsxs("label", { style: { display: "flex", alignItems: "center", gap: 4 }, children: [
+        /* @__PURE__ */ jsx(
+          "input",
+          {
+            type: "checkbox",
+            style: { width: "auto" },
+            checked: info.on,
+            disabled: busy,
+            onChange: (e) => change(e.target.checked)
+          }
+        ),
+        label
+      ] }),
+      info.on && info.at && /* @__PURE__ */ jsxs("small", { children: [
+        info.error ? failed : checked,
+        ":",
+        " ",
+        new Date(info.at).toLocaleString(lang)
+      ] }),
+      info.error && (!info.at || !info.on) && /* @__PURE__ */ jsx("small", { children: failed })
+    ] })
+  ] });
+}
+
 // src/main.jsx
-import { useEffect, useState as useState2, useRef } from "react";
+import { useEffect as useEffect2, useState as useState3, useRef } from "react";
 import {
   host,
   writeClipboardText,
@@ -144,9 +230,82 @@ async function checkWaiting(api, people) {
   return changes.some(Boolean);
 }
 
+// src/model.mjs
+var key = (...parts) => JSON.stringify(parts);
+var rank = { waiting: 4, error: 3, busy: 2, idle: 1 };
+function destination(data, previous) {
+  const items = data?.sessions || [];
+  return items.find((s) => s.id === previous) || items[0];
+}
+function activity(items) {
+  return items.reduce(
+    (x, s) => rank[s.status] > rank[x] ? s.status : x,
+    "idle"
+  );
+}
+function stamp(row) {
+  const n = Number(row?.updated);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function recentProfiles(rows) {
+  return rows.map((p, slot) => ({
+    ...p,
+    slot,
+    sessions: [...p.sessions].sort((a, b) => stamp(b) - stamp(a))
+  })).sort((a, b) => stamp(b.sessions[0]) - stamp(a.sessions[0]));
+}
+function recentSessions(people) {
+  return people.flatMap((p) => p.sessions.map((s) => ({ p, s }))).sort((a, b) => stamp(b.s) - stamp(a.s));
+}
+function buckets(data, none, service = "Service sessions") {
+  const all = new Map(
+    data.projects.map((p) => [String(p.id), { ...p, items: [] }])
+  );
+  all.set(null, { id: null, name: none, items: [] });
+  for (const row of data.sessions) {
+    if (row.service) {
+      const serviceId = ":simurgh:tool";
+      if (!all.has(serviceId)) all.set(serviceId, { id: serviceId, name: service, unknown: true, items: [] });
+      all.get(serviceId).items.push(row);
+      continue;
+    }
+    const id2 = row.projectId == null ? null : String(row.projectId);
+    if (!all.has(id2)) all.set(id2, { id: id2, name: id2, items: [], unknown: true });
+    all.get(id2).items.push(row);
+  }
+  return [...all.values()].sort(
+    (a, b) => stamp(b.items[0]) - stamp(a.items[0])
+  );
+}
+function locale(choice, hermes, system) {
+  for (const v of [choice, hermes, system]) {
+    const k = String(v).split(/[-_]/)[0].toLowerCase();
+    if (["ru", "en", "ar", "fa"].includes(k)) return k;
+  }
+  return "en";
+}
+var feathers = [
+  "M186 146 12 28 72 117 164 161Z",
+  "M161 165 66 125 112 177 155 180Z",
+  "M150 185 103 181 131 203 161 191Z",
+  "M176 145 82 44 175 96 195 140Z",
+  "M184 99 135 40 202 86 205 128Z",
+  "M191 148 169 169 211 205 218 175Z",
+  "M165 172 149 224 188 195Z",
+  "M169 219 187 198 201 213 157 256Z",
+  "M205 211 178 252 211 233 218 218Z",
+  "M216 169 188 134 216 110Z",
+  "M218 185 195 198 216 222Z",
+  "M217 226 185 260 215 250Z",
+  "M216 255 189 277 218 315Z",
+  "M217 100 201 72 218 45Z",
+  "M215 79 183 48 198 81Z"
+];
+
 // src/adapter.mjs
 function adapter(host2) {
   const owners = /* @__PURE__ */ new Map();
+  const visible = (row) => !row.archived && !row.hidden;
   const attachTurns = tracker();
   const pinned = /* @__PURE__ */ new Map();
   const valid = (value) => typeof value === "string" && value.trim() === value && value.length > 0;
@@ -173,8 +332,8 @@ function adapter(host2) {
     }
     return routes;
   }
-  async function resolve(profile) {
-    const route = (await inventory()).get(profile);
+  async function resolve(profile, routes) {
+    const route = (routes ?? await inventory()).get(profile);
     if (!route) throw new Error("Missing, changed or ambiguous profile route");
     return route;
   }
@@ -187,7 +346,7 @@ function adapter(host2) {
     if (page.errors?.length || !Array.isArray(page.sessions) || page.sessions.some((row) => row.profile !== profile || !valid(row.id))) {
       throw new Error("Cannot verify session ownership");
     }
-    return page.sessions.filter((row) => !row.archived && !row.hidden);
+    return page.sessions;
   }
   function rpc(route, method, params = {}) {
     return host2.requestProfile(route, method, {
@@ -227,55 +386,89 @@ function adapter(host2) {
       return owner;
     };
   }
-  async function snapshot(profile) {
-    const route = await resolve(profile);
-    const [projects, rows, live] = await Promise.all([
+  async function indexPages(routes) {
+    const pages = /* @__PURE__ */ new Map(), claimed = /* @__PURE__ */ new Set(), shared = /* @__PURE__ */ new Set();
+    const pending = routes.values();
+    let complete = true;
+    async function worker() {
+      for (const route of pending) {
+        let rows;
+        try {
+          rows = await persisted(route);
+        } catch (error) {
+          complete = false;
+          pages.set(route.profile, { error });
+          continue;
+        }
+        const stored = /* @__PURE__ */ new Map();
+        for (const row of rows) {
+          const keys = /* @__PURE__ */ new Set([row.id, row._lineage_root_id, ...row._lineage_ids ?? []]);
+          for (const key2 of keys) {
+            if (!valid(key2)) continue;
+            if (claimed.has(key2)) shared.add(key2);
+            claimed.add(key2);
+            stored.set(key2, visible(row) && !stored.has(key2) ? row.id : null);
+          }
+        }
+        pages.set(route.profile, { rows: rows.filter(visible), stored });
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    return { pages, shared, complete };
+  }
+  function scope(routes, route) {
+    const peers = [...routes.values()].filter((r) => r.connectionId === route.connectionId);
+    const signature = JSON.stringify([route.connectionId, peers.map((r) => r.profile).sort()]);
+    return { peers, signature };
+  }
+  function activity2(route, live, index) {
+    const { stored, shared, complete } = index;
+    const busy = host2.state?.busyBySession?.get() ?? {};
+    const seen = /* @__PURE__ */ new Set(), duplicate = /* @__PURE__ */ new Set();
+    for (const { session_key } of live.sessions) {
+      if (seen.has(session_key)) duplicate.add(session_key);
+      seen.add(session_key);
+    }
+    const result = /* @__PURE__ */ new Map();
+    for (const item of live.sessions) {
+      const key2 = item.session_key, id2 = stored.get(key2);
+      if (!id2) continue;
+      if (item.profile != null ? item.profile !== route.targetProfile : !complete || shared.has(key2) || duplicate.has(key2)) continue;
+      let status = "idle";
+      if (needsInput(item.status)) status = "waiting";
+      else if (item.status === "error") status = "error";
+      else if (item.status === "working" || item.status === "starting" || item.status == null && busy[item.id] === true) status = "busy";
+      if (rank[status] > rank[result.get(id2) ?? "idle"]) result.set(id2, status);
+    }
+    return result;
+  }
+  async function snapshot(profile, batch = /* @__PURE__ */ new Map()) {
+    const routes = await inventory();
+    const route = await resolve(profile, routes);
+    const { peers, signature } = scope(routes, route);
+    if (!batch.has(signature)) batch.set(signature, indexPages(peers));
+    const [projects, { pages, shared, complete }, live] = await Promise.all([
       catalog(route),
-      persisted(route),
+      batch.get(signature),
       rpc(route, "session.active_list")
     ]);
+    const page = pages.get(profile);
+    if ("error" in page) throw page.error;
+    const { rows, stored } = page;
+    const index = { stored, shared, complete, signature };
+    const statuses = activity2(route, live, index);
     const projectOf = membership(projects);
-    const activity2 = /* @__PURE__ */ new Map();
-    const states = ["idle", "busy", "error", "waiting"];
-    function priority(item) {
-      if (needsInput(item.status)) return 3;
-      if (item.status === "error") return 2;
-      if (item.status === "working" || item.status === "starting" || // An explicit gateway idle state beats a stale Desktop busy flag.
-      item.status == null && busy[item.id] === true)
-        return 1;
-      return 0;
-    }
-    const busy = host2.state?.busyBySession?.get() ?? {};
-    for (const item of live.sessions) {
-      if (!valid(item.session_key) || item.profile != null && item.profile !== route.targetProfile)
-        continue;
-      const rank2 = priority(item);
-      activity2.set(
-        item.session_key,
-        Math.max(rank2, activity2.get(item.session_key) ?? 0)
-      );
-    }
-    const stored = /* @__PURE__ */ new Map();
     const snapshotData = {
       projects: projects.map(({ id: id2, name }) => ({ id: id2, name })),
       sessions: rows.map((row) => {
-        const keys = [
-          row.id,
-          row._lineage_root_id,
-          ...row._lineage_ids ?? []
-        ];
-        for (const k of keys) if (valid(k)) stored.set(k, row.id);
-        const rank2 = keys.reduce(
-          (best, key2) => Math.max(best, activity2.get(key2) ?? 0),
-          row.scheduler_owned ? 1 : 0
-        );
+        const status = statuses.get(row.id) ?? (row.scheduler_owned ? "busy" : "idle");
         return {
           id: row.id,
           // Match Desktop sessionTitle. Leave the final placeholder to the locale.
           title: typeof row.title === "string" && row.title.trim() || typeof row.preview === "string" && row.preview.trim() || "",
           ...["tool", "cron", "oneshot", "kanban", "subagent"].includes(row.source) ? { service: true } : {},
           projectId: projectOf(row),
-          status: states[rank2] === "idle" && row.end_reason === "error" ? "error" : states[rank2],
+          status: status === "idle" && row.end_reason === "error" ? "error" : status,
           unread: row.unread === true,
           updated: row.last_active || row.started_at || 0
         };
@@ -292,12 +485,12 @@ function adapter(host2) {
         inline_images: false
       })
     );
-    owners.set(profile, stored);
+    owners.set(profile, index);
     return snapshotData;
   }
   async function open(profile, id2) {
     const route = await resolve(profile);
-    if (!(await persisted(route)).some((row) => row.id === id2))
+    if (!(await persisted(route)).some((row) => visible(row) && row.id === id2))
       throw new Error("Session not found in profile");
     await host2.openSession(id2, { route, awaitHydration: true });
   }
@@ -334,18 +527,16 @@ function adapter(host2) {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
     async liveStates(profile) {
-      const route = await resolve(profile), stored = owners.get(profile);
-      const states = /* @__PURE__ */ new Map();
-      if (!stored) return states;
+      const routes = await inventory();
+      const route = await resolve(profile, routes);
+      const index = owners.get(profile);
+      if (!index || scope(routes, route).signature !== index.signature) return /* @__PURE__ */ new Map();
       const live = await rpc(route, "session.active_list");
-      for (const row of live.sessions) {
-        if (row.profile != null && row.profile !== route.targetProfile) continue;
-        const id2 = stored.get(row.session_key);
-        if (!id2) continue;
-        if (needsInput(row.status)) states.set(id2, "waiting");
-        else if ((row.status === "working" || row.status === "starting") && !states.has(id2)) states.set(id2, "busy");
+      const result = /* @__PURE__ */ new Map();
+      for (const [id2, status] of activity2(route, live, index)) {
+        if (status !== "error") result.set(id2, status);
       }
-      return states;
+      return result;
     },
     open,
     create
@@ -827,85 +1018,13 @@ var strings = {
   }
 };
 
-// src/model.mjs
-var key = (...parts) => JSON.stringify(parts);
-var rank = { waiting: 4, error: 3, busy: 2, idle: 1 };
-function destination(data, previous) {
-  const items = data?.sessions || [];
-  return items.find((s) => s.id === previous) || items[0];
-}
-function activity(items) {
-  return items.reduce(
-    (x, s) => rank[s.status] > rank[x] ? s.status : x,
-    "idle"
-  );
-}
-function stamp(row) {
-  const n = Number(row?.updated);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-}
-function recentProfiles(rows) {
-  return rows.map((p, slot) => ({
-    ...p,
-    slot,
-    sessions: [...p.sessions].sort((a, b) => stamp(b) - stamp(a))
-  })).sort((a, b) => stamp(b.sessions[0]) - stamp(a.sessions[0]));
-}
-function recentSessions(people) {
-  return people.flatMap((p) => p.sessions.map((s) => ({ p, s }))).sort((a, b) => stamp(b.s) - stamp(a.s));
-}
-function buckets(data, none, service = "Service sessions") {
-  const all = new Map(
-    data.projects.map((p) => [String(p.id), { ...p, items: [] }])
-  );
-  all.set(null, { id: null, name: none, items: [] });
-  for (const row of data.sessions) {
-    if (row.service) {
-      const serviceId = ":simurgh:tool";
-      if (!all.has(serviceId)) all.set(serviceId, { id: serviceId, name: service, unknown: true, items: [] });
-      all.get(serviceId).items.push(row);
-      continue;
-    }
-    const id2 = row.projectId == null ? null : String(row.projectId);
-    if (!all.has(id2)) all.set(id2, { id: id2, name: id2, items: [], unknown: true });
-    all.get(id2).items.push(row);
-  }
-  return [...all.values()].sort(
-    (a, b) => stamp(b.items[0]) - stamp(a.items[0])
-  );
-}
-function locale(choice, hermes, system) {
-  for (const v of [choice, hermes, system]) {
-    const k = String(v).split(/[-_]/)[0].toLowerCase();
-    if (["ru", "en", "ar", "fa"].includes(k)) return k;
-  }
-  return "en";
-}
-var feathers = [
-  "M186 146 12 28 72 117 164 161Z",
-  "M161 165 66 125 112 177 155 180Z",
-  "M150 185 103 181 131 203 161 191Z",
-  "M176 145 82 44 175 96 195 140Z",
-  "M184 99 135 40 202 86 205 128Z",
-  "M191 148 169 169 211 205 218 175Z",
-  "M165 172 149 224 188 195Z",
-  "M169 219 187 198 201 213 157 256Z",
-  "M205 211 178 252 211 233 218 218Z",
-  "M216 169 188 134 216 110Z",
-  "M218 185 195 198 216 222Z",
-  "M217 226 185 260 215 250Z",
-  "M216 255 189 277 218 315Z",
-  "M217 100 201 72 218 45Z",
-  "M215 79 183 48 198 81Z"
-];
-
 // src/bird.jsx
-import { useState } from "react";
-import { jsx, jsxs } from "react/jsx-runtime";
+import { useState as useState2 } from "react";
+import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 function Mark({ state, t, full = false }) {
-  return /* @__PURE__ */ jsxs("span", { title: t[state], className: "st " + state, children: [
+  return /* @__PURE__ */ jsxs2("span", { title: t[state], className: "st " + state, children: [
     { waiting: "\u25C6", busy: "\u25CF", idle: "\u25CB", error: "\u25B2" }[state],
-    full && /* @__PURE__ */ jsxs("span", { className: "extra", children: [
+    full && /* @__PURE__ */ jsxs2("span", { className: "extra", children: [
       " ",
       t[state]
     ] })
@@ -927,24 +1046,24 @@ function birdZones(shown, legacySix) {
   return zones;
 }
 function Bird({ people, t, go, mini = false, alert = null }) {
-  const [hot, set] = useState(null), [bottom, place] = useState(false);
+  const [hot, set] = useState2(null), [bottom, place] = useState2(false);
   const fixed = [...people].sort((a, b) => a.slot - b.slot);
   const count = Math.ceil(fixed.length / PAGE_SIZE);
-  const [index, page] = useState(0);
+  const [index, page] = useState2(0);
   const segment = index < count ? index : 0;
   const start = segment * PAGE_SIZE;
   const shown = fixed.slice(start, start + PAGE_SIZE);
   const current = shown.find((p) => p.name === hot);
   const targets = birdZones(shown, fixed.length === 6);
-  const svg = /* @__PURE__ */ jsxs(
+  const svg = /* @__PURE__ */ jsxs2(
     "svg",
     {
       viewBox: "0 -38 440 364",
       "aria-hidden": mini || void 0,
       onMouseLeave: () => set(null),
       children: [
-        !mini && /* @__PURE__ */ jsxs("g", { opacity: ".21", stroke: "var(--gold)", fill: "none", strokeWidth: ".75", children: [
-          Array.from({ length: 12 }, (_, i) => /* @__PURE__ */ jsx(
+        !mini && /* @__PURE__ */ jsxs2("g", { opacity: ".21", stroke: "var(--gold)", fill: "none", strokeWidth: ".75", children: [
+          Array.from({ length: 12 }, (_, i) => /* @__PURE__ */ jsx2(
             "path",
             {
               transform: `rotate(${i * 30} 220 159)`,
@@ -952,12 +1071,12 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             },
             i
           )),
-          /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "142" }),
-          /* @__PURE__ */ jsx("circle", { cx: "220", cy: "159", r: "151" })
+          /* @__PURE__ */ jsx2("circle", { cx: "220", cy: "159", r: "142" }),
+          /* @__PURE__ */ jsx2("circle", { cx: "220", cy: "159", r: "151" })
         ] }),
         targets.map(({ p, paths }, i) => {
           const s = p?.status || "idle", msg = p && [p.label, t[s], p.project, p.session?.title || t.create].filter(Boolean).join(" / ");
-          return /* @__PURE__ */ jsx(
+          return /* @__PURE__ */ jsx2(
             "g",
             {
               fill: {
@@ -990,7 +1109,7 @@ function Bird({ people, t, go, mini = false, alert = null }) {
                   if (e.key === "Escape") set(null);
                 }
               } : {},
-              children: paths.map(({ d, j, mirror }, k) => /* @__PURE__ */ jsx(
+              children: paths.map(({ d, j, mirror }, k) => /* @__PURE__ */ jsx2(
                 "path",
                 {
                   transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
@@ -1005,7 +1124,7 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             i
           );
         }),
-        /* @__PURE__ */ jsx(
+        /* @__PURE__ */ jsx2(
           "path",
           {
             className: "bird-head",
@@ -1016,8 +1135,8 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             d: "M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
           }
         ),
-        /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" }),
-        /* @__PURE__ */ jsxs(
+        /* @__PURE__ */ jsx2("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" }),
+        /* @__PURE__ */ jsxs2(
           "g",
           {
             pointerEvents: "none",
@@ -1025,11 +1144,11 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             className: alert ? "crown alarm-crown" : "crown",
             transform: `translate(220 29) scale(${mini ? "1.20 .72" : ".94 .68"}) translate(-220 -100)`,
             children: [
-              ["translate(-7 0)", "translate(447 0) scale(-1 1)"].map((transform) => /* @__PURE__ */ jsxs("g", { transform, stroke: "var(--paper)", strokeWidth: "1.6", children: [
-                /* @__PURE__ */ jsx("path", { opacity: ".85", d: feathers[13] }),
-                /* @__PURE__ */ jsx("path", { opacity: ".66", d: feathers[14] })
+              ["translate(-7 0)", "translate(447 0) scale(-1 1)"].map((transform) => /* @__PURE__ */ jsxs2("g", { transform, stroke: "var(--paper)", strokeWidth: "1.6", children: [
+                /* @__PURE__ */ jsx2("path", { opacity: ".85", d: feathers[13] }),
+                /* @__PURE__ */ jsx2("path", { opacity: ".66", d: feathers[14] })
               ] }, transform)),
-              /* @__PURE__ */ jsx("path", { d: "M220 29 230 72 220 100 210 72Z", stroke: "var(--paper)", strokeWidth: "1.7" })
+              /* @__PURE__ */ jsx2("path", { d: "M220 29 230 72 220 100 210 72Z", stroke: "var(--paper)", strokeWidth: "1.7" })
             ]
           }
         )
@@ -1037,34 +1156,34 @@ function Bird({ people, t, go, mini = false, alert = null }) {
     }
   );
   if (mini) return svg;
-  return /* @__PURE__ */ jsxs("div", { className: "stage", children: [
-    /* @__PURE__ */ jsxs("div", { className: "sky", children: [
+  return /* @__PURE__ */ jsxs2("div", { className: "stage", children: [
+    /* @__PURE__ */ jsxs2("div", { className: "sky", children: [
       svg,
-      alert && /* @__PURE__ */ jsx("button", { type: "button", className: "crown-target", onClick: alert.jump, "aria-label": alert.label, title: alert.label }),
-      current && /* @__PURE__ */ jsxs(
+      alert && /* @__PURE__ */ jsx2("button", { type: "button", className: "crown-target", onClick: alert.jump, "aria-label": alert.label, title: alert.label }),
+      current && /* @__PURE__ */ jsxs2(
         "div",
         {
           role: "tooltip",
           className: "tip",
           style: bottom ? { bottom: 0 } : { top: 0 },
           children: [
-            /* @__PURE__ */ jsxs("div", { className: "line", children: [
-              /* @__PURE__ */ jsx("bdi", { className: "clip accent", children: current.label }),
-              /* @__PURE__ */ jsx(Mark, { state: current.status, t, full: true })
+            /* @__PURE__ */ jsxs2("div", { className: "line", children: [
+              /* @__PURE__ */ jsx2("bdi", { className: "clip accent", children: current.label }),
+              /* @__PURE__ */ jsx2(Mark, { state: current.status, t, full: true })
             ] }),
-            /* @__PURE__ */ jsx("small", { className: "clip", children: current.project }),
-            /* @__PURE__ */ jsx("div", { className: "clip", children: current.session?.title || t.create })
+            /* @__PURE__ */ jsx2("small", { className: "clip", children: current.project }),
+            /* @__PURE__ */ jsx2("div", { className: "clip", children: current.session?.title || t.create })
           ]
         }
       )
     ] }),
-    alert && /* @__PURE__ */ jsxs("button", { className: "urgent-action line full", onClick: alert.jump, title: alert.label, children: [
-      /* @__PURE__ */ jsx("b", { className: "alarm-count", children: alert.count }),
-      /* @__PURE__ */ jsx("span", { className: "clip", children: alert.label })
+    alert && /* @__PURE__ */ jsxs2("button", { className: "urgent-action line full", onClick: alert.jump, title: alert.label, children: [
+      /* @__PURE__ */ jsx2("b", { className: "alarm-count", children: alert.count }),
+      /* @__PURE__ */ jsx2("span", { className: "clip", children: alert.label })
     ] }),
-    /* @__PURE__ */ jsx("div", { className: "motto", children: t.motto }),
-    /* @__PURE__ */ jsx("center", { children: /* @__PURE__ */ jsx("small", { children: t.hint }) }),
-    count > 1 && /* @__PURE__ */ jsx("div", { className: "line", children: Array.from({ length: count }, (_, n) => /* @__PURE__ */ jsx(
+    /* @__PURE__ */ jsx2("div", { className: "motto", children: t.motto }),
+    /* @__PURE__ */ jsx2("center", { children: /* @__PURE__ */ jsx2("small", { children: t.hint }) }),
+    count > 1 && /* @__PURE__ */ jsx2("div", { className: "line", children: Array.from({ length: count }, (_, n) => /* @__PURE__ */ jsx2(
       "button",
       {
         "aria-current": segment === n ? "page" : void 0,
@@ -1077,7 +1196,7 @@ function Bird({ people, t, go, mini = false, alert = null }) {
       },
       n
     )) }),
-    /* @__PURE__ */ jsx("div", { className: "roster", children: people.filter((p) => shown.includes(p)).map((p) => /* @__PURE__ */ jsxs(
+    /* @__PURE__ */ jsx2("div", { className: "roster", children: people.filter((p) => shown.includes(p)).map((p) => /* @__PURE__ */ jsxs2(
       "button",
       {
         className: "line " + (hot === p.name ? "selected" : ""),
@@ -1088,8 +1207,8 @@ function Bird({ people, t, go, mini = false, alert = null }) {
         onBlur: () => set(null),
         title: `${p.label} / ${p.session?.title || t.create}`,
         children: [
-          /* @__PURE__ */ jsx("bdi", { className: "clip flex", children: p.label }),
-          /* @__PURE__ */ jsx(Mark, { state: p.status, t, full: true })
+          /* @__PURE__ */ jsx2("bdi", { className: "clip flex", children: p.label }),
+          /* @__PURE__ */ jsx2(Mark, { state: p.status, t, full: true })
         ]
       },
       p.name
@@ -1243,7 +1362,7 @@ var css = `
 `;
 
 // src/main.jsx
-import { Fragment, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+import { Fragment as Fragment2, jsx as jsx3, jsxs as jsxs3 } from "react/jsx-runtime";
 var kinds = ["inbox", "artifacts", "cron", "create"];
 var path = "/simurgh";
 var id = "simurgh";
@@ -1252,6 +1371,7 @@ function guard() {
   if (!local()) throw Error("Local connection required");
 }
 async function read(api) {
+  const batch = /* @__PURE__ */ new Map();
   guard();
   const names2 = Array.from(new Set(await api.profiles()));
   const result = [];
@@ -1261,7 +1381,7 @@ async function read(api) {
       const i = next++, name = names2[i];
       guard();
       try {
-        result[i] = { name, ...await api.snapshot(name) };
+        result[i] = { name, ...await api.snapshot(name, batch) };
       } catch {
         result[i] = { name, failed: true, sessions: [], projects: [] };
       }
@@ -1272,7 +1392,7 @@ async function read(api) {
   return result;
 }
 function Resources({ p, kind, t, client, run, create, blocked }) {
-  const [confirm, ask] = useState2(null), [preview, show] = useState2(null);
+  const [confirm, ask] = useState3(null), [preview, show] = useState3(null);
   const q = useQuery({
     queryKey: [id, "items", p.name, kind],
     enabled: kind !== "create",
@@ -1287,49 +1407,49 @@ function Resources({ p, kind, t, client, run, create, blocked }) {
     }
   });
   if (kind === "create")
-    return /* @__PURE__ */ jsx2(Fragment, { children: p.folders.filter((f) => !f.unknown).map((f) => /* @__PURE__ */ jsxs2(
+    return /* @__PURE__ */ jsx3(Fragment2, { children: p.folders.filter((f) => !f.unknown).map((f) => /* @__PURE__ */ jsxs3(
       "button",
       {
         className: "line full",
         disabled: blocked || p.failed,
         onClick: () => create(p, f.id),
         children: [
-          /* @__PURE__ */ jsx2("span", { className: "accent", children: "\uFF0B" }),
-          /* @__PURE__ */ jsx2("bdi", { children: f.name })
+          /* @__PURE__ */ jsx3("span", { className: "accent", children: "\uFF0B" }),
+          /* @__PURE__ */ jsx3("bdi", { children: f.name })
         ]
       },
       key(f.id)
     )) });
   if (q.isError)
-    return /* @__PURE__ */ jsxs2("div", { className: "note", children: [
+    return /* @__PURE__ */ jsxs3("div", { className: "note", children: [
       t.failed,
       " ",
-      /* @__PURE__ */ jsx2("button", { onClick: () => q.refetch(), children: t.retry })
+      /* @__PURE__ */ jsx3("button", { onClick: () => q.refetch(), children: t.retry })
     ] });
-  if (q.isPending) return /* @__PURE__ */ jsx2("div", { className: "note", children: t.loading });
-  return /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsxs2("button", { disabled: q.isFetching, onClick: () => q.refetch(), children: [
+  if (q.isPending) return /* @__PURE__ */ jsx3("div", { className: "note", children: t.loading });
+  return /* @__PURE__ */ jsxs3(Fragment2, { children: [
+    /* @__PURE__ */ jsxs3("button", { disabled: q.isFetching, onClick: () => q.refetch(), children: [
       "\u21BB ",
       t.refresh
     ] }),
-    !q.data.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
-    /* @__PURE__ */ jsx2(
+    !q.data.length && /* @__PURE__ */ jsx3("div", { className: "note", children: t.empty }),
+    /* @__PURE__ */ jsx3(
       List,
       {
         rows: q.data,
         t,
-        render: (item) => /* @__PURE__ */ jsxs2("div", { className: "panel", children: [
-          /* @__PURE__ */ jsx2("bdi", { children: item.title || item.id }),
-          /* @__PURE__ */ jsx2("div", { children: /* @__PURE__ */ jsx2("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
-          kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx2("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs2(Fragment, { children: [
-            /* @__PURE__ */ jsxs2("p", { children: [
-              /* @__PURE__ */ jsx2("bdi", { children: p.label }),
+        render: (item) => /* @__PURE__ */ jsxs3("div", { className: "panel", children: [
+          /* @__PURE__ */ jsx3("bdi", { children: item.title || item.id }),
+          /* @__PURE__ */ jsx3("div", { children: /* @__PURE__ */ jsx3("small", { dir: "auto", children: kind === "inbox" ? { Unread: t.unread, Read: t.read, Running: t.running }[item.detail] || item.detail : item.detail }) }),
+          kind === "cron" ? typeof item.paused === "boolean" && /* @__PURE__ */ jsx3("div", { children: confirm?.id === item.id && confirm.paused === item.paused ? /* @__PURE__ */ jsxs3(Fragment2, { children: [
+            /* @__PURE__ */ jsxs3("p", { children: [
+              /* @__PURE__ */ jsx3("bdi", { children: p.label }),
               " \xB7 ",
               t.question,
               " ",
-              /* @__PURE__ */ jsx2("b", { children: item.paused ? t.resume : t.pause })
+              /* @__PURE__ */ jsx3("b", { children: item.paused ? t.resume : t.pause })
             ] }),
-            /* @__PURE__ */ jsx2(
+            /* @__PURE__ */ jsx3(
               "button",
               {
                 disabled: blocked,
@@ -1341,16 +1461,16 @@ function Resources({ p, kind, t, client, run, create, blocked }) {
                 children: t.confirm
               }
             ),
-            /* @__PURE__ */ jsx2("button", { onClick: () => ask(null), children: t.cancel })
-          ] }) : /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => ask(item), children: item.paused ? t.resume : t.pause }) }) : /* @__PURE__ */ jsxs2("div", { className: "tabs", children: [
-            item.preview && /* @__PURE__ */ jsx2(
+            /* @__PURE__ */ jsx3("button", { onClick: () => ask(null), children: t.cancel })
+          ] }) : /* @__PURE__ */ jsx3("button", { className: "accent", onClick: () => ask(item), children: item.paused ? t.resume : t.pause }) }) : /* @__PURE__ */ jsxs3("div", { className: "tabs", children: [
+            item.preview && /* @__PURE__ */ jsx3(
               "button",
               {
                 onClick: () => show(preview === item.id ? null : item.id),
                 children: t.view
               }
             ),
-            item.sessionId && /* @__PURE__ */ jsx2(
+            item.sessionId && /* @__PURE__ */ jsx3(
               "button",
               {
                 onClick: () => run(() => client.reveal(p.name, kind, item)),
@@ -1358,17 +1478,17 @@ function Resources({ p, kind, t, client, run, create, blocked }) {
               }
             )
           ] }),
-          preview === item.id && /* @__PURE__ */ jsx2("pre", { dir: "auto", children: String(item.preview) })
+          preview === item.id && /* @__PURE__ */ jsx3("pre", { dir: "auto", children: String(item.preview) })
         ] }, item.id)
       }
     )
   ] });
 }
 function List({ rows, render, t }) {
-  const [limit, set] = useState2(24);
-  return /* @__PURE__ */ jsxs2(Fragment, { children: [
+  const [limit, set] = useState3(24);
+  return /* @__PURE__ */ jsxs3(Fragment2, { children: [
     rows.slice(0, limit).map(render),
-    rows.length > limit && /* @__PURE__ */ jsxs2("button", { onClick: () => set(limit + 40), children: [
+    rows.length > limit && /* @__PURE__ */ jsxs3("button", { onClick: () => set(limit + 40), children: [
       t.more,
       " \xB7 ",
       rows.length - limit
@@ -1380,7 +1500,7 @@ function App({ service, page = false }) {
   const appearance = useTheme();
   const paintedName = appearance.theme.name.replace(/-(light|dark)$/, "");
   const lang = locale(settings.language, useI18n().locale, navigator.language), t = strings[lang], rtl = ["fa", "ar"].includes(lang);
-  const [target, select] = useState2(null), [query, search] = useState2(""), [scope, filter] = useState2(""), [options, configure] = useState2(false), [compact, shrink] = useState2(false), [problem, fail] = useState2(false), [blocked, block] = useState2(false), lock = useRef(false);
+  const [target, select] = useState3(null), [query, search] = useState3(""), [scope, filter] = useState3(""), [options, configure] = useState3(false), [compact, shrink] = useState3(false), [problem, fail] = useState3(false), [blocked, block] = useState3(false), lock = useRef(false);
   const data = useQuery({
     queryKey: [id, "roster", connection, "followup48-v3"],
     enabled: connection === "local",
@@ -1391,11 +1511,11 @@ function App({ service, page = false }) {
     gcTime: 3e4
   });
   const now = Date.now();
-  const [, tick] = useState2(0);
-  const [undo, setUndo] = useState2(null);
-  const [copy, setCopy] = useState2(null);
+  const [, tick] = useState3(0);
+  const [undo, setUndo] = useState3(null);
+  const [copy, setCopy] = useState3(null);
   const copySeq = useRef(0);
-  useEffect(() => {
+  useEffect2(() => {
     if (!copy) return;
     const timer = setTimeout(() => setCopy(null), 2800);
     return () => clearTimeout(timer);
@@ -1413,7 +1533,7 @@ function App({ service, page = false }) {
       if (seq === copySeq.current) setCopy({ label: t.copyError, error: true });
     }
   }
-  useEffect(() => {
+  useEffect2(() => {
     if (connection !== "local" || !data.data) return;
     const marks = { ...prefs.get().dismissed };
     let changed = false;
@@ -1427,7 +1547,7 @@ function App({ service, page = false }) {
     if (changed) save({ dismissed: marks });
   }, [data.data, connection]);
   const refetch = data.refetch;
-  useEffect(() => {
+  useEffect2(() => {
     if (connection !== "local") return;
     let timer;
     function update() {
@@ -1475,11 +1595,11 @@ function App({ service, page = false }) {
       status: p.failed ? "error" : activity(p.sessions)
     };
   });
-  useEffect(() => {
+  useEffect2(() => {
     if (connection === "local" && focus && profile && settings.last[key(profile)] !== focus)
       save({ last: { ...prefs.get().last, [key(profile)]: focus } });
   }, [connection, focus, profile]);
-  useEffect(() => {
+  useEffect2(() => {
     if (connection !== "local") {
       select(null);
       search("");
@@ -1553,8 +1673,8 @@ function App({ service, page = false }) {
   }
   function chat(p, s, flat2 = false) {
     const k = key(p.name, s.id), pinned = settings.pins.includes(k), selected = focus === s.id && profile === p.name;
-    return /* @__PURE__ */ jsxs2("div", { className: "line session", children: [
-      /* @__PURE__ */ jsxs2(
+    return /* @__PURE__ */ jsxs3("div", { className: "line session", children: [
+      /* @__PURE__ */ jsxs3(
         "button",
         {
           disabled: blocked,
@@ -1562,20 +1682,20 @@ function App({ service, page = false }) {
           title: `${p.label} / ${s.title || s.id}`,
           onClick: () => open(p, s.id),
           children: [
-            /* @__PURE__ */ jsxs2("span", { className: "clip flex", children: [
-              /* @__PURE__ */ jsx2("bdi", { children: s.title || t.untitled }),
-              flat2 && /* @__PURE__ */ jsxs2("small", { className: "clip", children: [
+            /* @__PURE__ */ jsxs3("span", { className: "clip flex", children: [
+              /* @__PURE__ */ jsx3("bdi", { children: s.title || t.untitled }),
+              flat2 && /* @__PURE__ */ jsxs3("small", { className: "clip", children: [
                 p.label,
                 " / ",
                 p.folders.find((f) => f.items.includes(s))?.name
               ] })
             ] }),
-            s.unread && /* @__PURE__ */ jsx2("span", { className: "number", children: "\u25CF" }),
-            s.status !== "idle" ? /* @__PURE__ */ jsx2(Mark, { t, state: s.status }) : s.queue === "waiting" ? /* @__PURE__ */ jsx2("span", { className: "waiting", title: t.reply, children: "\u21A9" }) : s.queue === "busy" ? /* @__PURE__ */ jsx2(Mark, { t, state: "busy" }) : null
+            s.unread && /* @__PURE__ */ jsx3("span", { className: "number", children: "\u25CF" }),
+            s.status !== "idle" ? /* @__PURE__ */ jsx3(Mark, { t, state: s.status }) : s.queue === "waiting" ? /* @__PURE__ */ jsx3("span", { className: "waiting", title: t.reply, children: "\u21A9" }) : s.queue === "busy" ? /* @__PURE__ */ jsx3(Mark, { t, state: "busy" }) : null
           ]
         }
       ),
-      s.status === "idle" && (s.queue === "waiting" || s.dismissed) && /* @__PURE__ */ jsx2(
+      s.status === "idle" && (s.queue === "waiting" || s.dismissed) && /* @__PURE__ */ jsx3(
         "button",
         {
           className: "read-reply",
@@ -1585,7 +1705,7 @@ function App({ service, page = false }) {
           children: s.dismissed ? "\u21B6" : "\u2713"
         }
       ),
-      /* @__PURE__ */ jsx2(
+      /* @__PURE__ */ jsx3(
         "button",
         {
           type: "button",
@@ -1594,7 +1714,7 @@ function App({ service, page = false }) {
           title: `${t.copyId} \xB7 ${s.id}
 Shift + ${t.copyLink}`,
           onClick: (e) => copySession(p, s, e.shiftKey),
-          children: copy?.key === k ? "\u2713" : /* @__PURE__ */ jsxs2(
+          children: copy?.key === k ? "\u2713" : /* @__PURE__ */ jsxs3(
             "svg",
             {
               width: "15",
@@ -1605,14 +1725,14 @@ Shift + ${t.copyLink}`,
               strokeWidth: "1.5",
               "aria-hidden": "true",
               children: [
-                /* @__PURE__ */ jsx2("rect", { x: "7", y: "7", width: "10", height: "11", rx: "2" }),
-                /* @__PURE__ */ jsx2("path", { d: "M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v.6" })
+                /* @__PURE__ */ jsx3("rect", { x: "7", y: "7", width: "10", height: "11", rx: "2" }),
+                /* @__PURE__ */ jsx3("path", { d: "M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v.6" })
               ]
             }
           )
         }
       ),
-      /* @__PURE__ */ jsx2(
+      /* @__PURE__ */ jsx3(
         "button",
         {
           "aria-pressed": pinned,
@@ -1623,7 +1743,7 @@ Shift + ${t.copyLink}`,
       )
     ] }, k);
   }
-  const actions = /* @__PURE__ */ jsx2("div", { className: "global-tools", role: "group", "aria-label": t.controls, children: kinds.map((kind, i) => /* @__PURE__ */ jsxs2(
+  const actions = /* @__PURE__ */ jsx3("div", { className: "global-tools", role: "group", "aria-label": t.controls, children: kinds.map((kind, i) => /* @__PURE__ */ jsxs3(
     "button",
     {
       title: t[kind],
@@ -1642,7 +1762,7 @@ Shift + ${t.copyLink}`,
         );
       },
       children: [
-        /* @__PURE__ */ jsx2(
+        /* @__PURE__ */ jsx3(
           "svg",
           {
             "aria-hidden": "true",
@@ -1652,7 +1772,7 @@ Shift + ${t.copyLink}`,
             strokeWidth: "1.7",
             strokeLinecap: "round",
             strokeLinejoin: "round",
-            children: /* @__PURE__ */ jsx2(
+            children: /* @__PURE__ */ jsx3(
               "path",
               {
                 d: [
@@ -1665,16 +1785,16 @@ Shift + ${t.copyLink}`,
             )
           }
         ),
-        /* @__PURE__ */ jsx2("span", { children: kind === "create" ? t.shortNew : t[kind] })
+        /* @__PURE__ */ jsx3("span", { children: kind === "create" ? t.shortNew : t[kind] })
       ]
     },
     kind
   )) });
   function folder(p, f) {
     let k = key(p.name, f.id), pre = f.items.some((s) => s.id === focus && profile === p.name), expanded = fold(k, pre), state = activity(f.items);
-    return /* @__PURE__ */ jsxs2("div", { children: [
-      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
-        /* @__PURE__ */ jsxs2(
+    return /* @__PURE__ */ jsxs3("div", { children: [
+      /* @__PURE__ */ jsxs3("div", { className: "line", children: [
+        /* @__PURE__ */ jsxs3(
           "button",
           {
             className: "line flex",
@@ -1683,13 +1803,13 @@ Shift + ${t.copyLink}`,
             onClick: () => flip(k, pre),
             children: [
               expanded ? "\u2304" : rtl ? "\u2039" : "\u203A",
-              /* @__PURE__ */ jsx2("span", { className: "clip flex", children: /* @__PURE__ */ jsx2("bdi", { children: f.name }) }),
-              state !== "idle" && /* @__PURE__ */ jsx2(Mark, { state, t }),
-              /* @__PURE__ */ jsx2("small", { children: f.items.length })
+              /* @__PURE__ */ jsx3("span", { className: "clip flex", children: /* @__PURE__ */ jsx3("bdi", { children: f.name }) }),
+              state !== "idle" && /* @__PURE__ */ jsx3(Mark, { state, t }),
+              /* @__PURE__ */ jsx3("small", { children: f.items.length })
             ]
           }
         ),
-        !f.unknown && /* @__PURE__ */ jsx2(
+        !f.unknown && /* @__PURE__ */ jsx3(
           "button",
           {
             title: `${t.create} \xB7 ${p.label} / ${f.name}`,
@@ -1699,31 +1819,31 @@ Shift + ${t.copyLink}`,
           }
         )
       ] }),
-      expanded && /* @__PURE__ */ jsxs2("div", { className: "tree", children: [
-        !f.items.length && /* @__PURE__ */ jsx2("small", { children: t.noSessions }),
-        /* @__PURE__ */ jsx2(List, { t, rows: f.items, render: (s) => chat(p, s) })
+      expanded && /* @__PURE__ */ jsxs3("div", { className: "tree", children: [
+        !f.items.length && /* @__PURE__ */ jsx3("small", { children: t.noSessions }),
+        /* @__PURE__ */ jsx3(List, { t, rows: f.items, render: (s) => chat(p, s) })
       ] })
     ] }, k);
   }
   function branch(p) {
     const k = key(p.name), chosen = p.name === profile, expanded = fold(k, chosen), count = p.sessions.filter((s) => s.unread).length;
-    return /* @__PURE__ */ jsxs2("div", { children: [
-      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
-        /* @__PURE__ */ jsxs2(
+    return /* @__PURE__ */ jsxs3("div", { children: [
+      /* @__PURE__ */ jsxs3("div", { className: "line", children: [
+        /* @__PURE__ */ jsxs3(
           "button",
           {
             className: "line flex profile " + (chosen ? "selected" : ""),
             onClick: () => go(p),
             title: `${p.label} / ${p.session?.title || t.create}`,
             children: [
-              /* @__PURE__ */ jsx2("span", { className: "avatar", children: Array.from(p.label)[0]?.toUpperCase() }),
-              /* @__PURE__ */ jsx2("bdi", { className: "clip flex", children: p.label }),
-              count > 0 && /* @__PURE__ */ jsx2("span", { className: "number", children: count }),
-              /* @__PURE__ */ jsx2(Mark, { t, state: p.status, full: p.status !== "idle" })
+              /* @__PURE__ */ jsx3("span", { className: "avatar", children: Array.from(p.label)[0]?.toUpperCase() }),
+              /* @__PURE__ */ jsx3("bdi", { className: "clip flex", children: p.label }),
+              count > 0 && /* @__PURE__ */ jsx3("span", { className: "number", children: count }),
+              /* @__PURE__ */ jsx3(Mark, { t, state: p.status, full: p.status !== "idle" })
             ]
           }
         ),
-        /* @__PURE__ */ jsx2(
+        /* @__PURE__ */ jsx3(
           "button",
           {
             "aria-label": `${t.projects}: ${p.label}`,
@@ -1733,7 +1853,7 @@ Shift + ${t.copyLink}`,
           }
         )
       ] }),
-      expanded && /* @__PURE__ */ jsx2("div", { className: "tree", children: p.failed ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
+      expanded && /* @__PURE__ */ jsx3("div", { className: "tree", children: p.failed ? /* @__PURE__ */ jsxs3("button", { onClick: () => data.refetch(), children: [
         t.failed,
         " \xB7 ",
         t.retry
@@ -1745,7 +1865,7 @@ Shift + ${t.copyLink}`,
     const end = dueAt(s);
     return end > now ? Math.min(at, end) : at;
   }, Infinity);
-  useEffect(() => {
+  useEffect2(() => {
     if (!Number.isFinite(deadline)) return;
     const timer = setTimeout(
       () => tick((x) => x + 1),
@@ -1753,7 +1873,7 @@ Shift + ${t.copyLink}`,
     );
     return () => clearTimeout(timer);
   }, [deadline]);
-  useEffect(() => {
+  useEffect2(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(null), 7e3);
     return () => clearTimeout(timer);
@@ -1773,8 +1893,8 @@ Shift + ${t.copyLink}`,
       query
     )
   );
-  const roster = /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsx2(
+  const roster = /* @__PURE__ */ jsxs3(Fragment2, { children: [
+    /* @__PURE__ */ jsx3(
       "input",
       {
         type: "search",
@@ -1784,25 +1904,25 @@ Shift + ${t.copyLink}`,
         onChange: (e) => search(e.target.value)
       }
     ),
-    /* @__PURE__ */ jsx2("div", { className: "section", children: Object.entries(lists).map(([k, v], i) => /* @__PURE__ */ jsxs2(
+    /* @__PURE__ */ jsx3("div", { className: "section", children: Object.entries(lists).map(([k, v], i) => /* @__PURE__ */ jsxs3(
       "button",
       {
         className: "line full " + (scope === k ? "selected" : ""),
         title: k === "waiting" ? t.reply : t[k],
         onClick: () => filter(scope === k ? "" : k),
         children: [
-          /* @__PURE__ */ jsx2("span", { className: ["accent", "busy", "waiting"][i], children: ["\u2606", "\u25CF", "\u25C6"][i] }),
+          /* @__PURE__ */ jsx3("span", { className: ["accent", "busy", "waiting"][i], children: ["\u2606", "\u25CF", "\u25C6"][i] }),
           t[k],
-          /* @__PURE__ */ jsx2("small", { className: "end", children: v.length })
+          /* @__PURE__ */ jsx3("small", { className: "end", children: v.length })
         ]
       },
       k
     )) }),
-    query || scope ? /* @__PURE__ */ jsxs2(Fragment, { children: [
-      /* @__PURE__ */ jsx2("button", { onClick: goHome, children: t.all }),
-      scope === "waiting" && /* @__PURE__ */ jsx2("div", { className: "note", children: /* @__PURE__ */ jsx2("small", { children: t.reply }) }),
-      !matches.length && /* @__PURE__ */ jsx2("div", { className: "note", children: t.empty }),
-      /* @__PURE__ */ jsx2(
+    query || scope ? /* @__PURE__ */ jsxs3(Fragment2, { children: [
+      /* @__PURE__ */ jsx3("button", { onClick: goHome, children: t.all }),
+      scope === "waiting" && /* @__PURE__ */ jsx3("div", { className: "note", children: /* @__PURE__ */ jsx3("small", { children: t.reply }) }),
+      !matches.length && /* @__PURE__ */ jsx3("div", { className: "note", children: t.empty }),
+      /* @__PURE__ */ jsx3(
         List,
         {
           t,
@@ -1813,15 +1933,15 @@ Shift + ${t.copyLink}`,
       )
     ] }) : people.map(branch)
   ] });
-  const view = target ? /* @__PURE__ */ jsxs2(Fragment, { children: [
-    /* @__PURE__ */ jsxs2("button", { className: "line", onClick: goHome, children: [
+  const view = target ? /* @__PURE__ */ jsxs3(Fragment2, { children: [
+    /* @__PURE__ */ jsxs3("button", { className: "line", onClick: goHome, children: [
       rtl ? "\u2192" : "\u2190",
       " ",
       t.back,
       " \xB7 ",
       t[target.kind]
     ] }),
-    /* @__PURE__ */ jsxs2(
+    /* @__PURE__ */ jsxs3(
       "select",
       {
         "aria-label": t.profiles,
@@ -1829,17 +1949,17 @@ Shift + ${t.copyLink}`,
         value: target.profile ?? "",
         onChange: (e) => select({ ...target, profile: e.target.value || null }),
         children: [
-          target.kind !== "create" && /* @__PURE__ */ jsx2("option", { value: "", children: t.all }),
-          people.map((p) => /* @__PURE__ */ jsx2("option", { value: p.name, children: p.label }, p.name))
+          target.kind !== "create" && /* @__PURE__ */ jsx3("option", { value: "", children: t.all }),
+          people.map((p) => /* @__PURE__ */ jsx3("option", { value: p.name, children: p.label }, p.name))
         ]
       }
     ),
-    target.profile && !assigned ? /* @__PURE__ */ jsx2("div", { className: "note", children: t.failed }) : (assigned ? [assigned] : people).map((p) => /* @__PURE__ */ jsxs2("div", { className: "section", children: [
-      /* @__PURE__ */ jsxs2("div", { className: "line", children: [
-        /* @__PURE__ */ jsx2("bdi", { className: "accent clip flex", children: p.label }),
-        target.kind === "create" && /* @__PURE__ */ jsx2("small", { children: t.project })
+    target.profile && !assigned ? /* @__PURE__ */ jsx3("div", { className: "note", children: t.failed }) : (assigned ? [assigned] : people).map((p) => /* @__PURE__ */ jsxs3("div", { className: "section", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "line", children: [
+        /* @__PURE__ */ jsx3("bdi", { className: "accent clip flex", children: p.label }),
+        target.kind === "create" && /* @__PURE__ */ jsx3("small", { children: t.project })
       ] }),
-      /* @__PURE__ */ jsx2(
+      /* @__PURE__ */ jsx3(
         Resources,
         {
           client,
@@ -1852,19 +1972,19 @@ Shift + ${t.copyLink}`,
         }
       )
     ] }, key(p.name, target.kind)))
-  ] }) : page ? /* @__PURE__ */ jsx2(Bird, { people: birds, t, go, alert: urgent ? { label: alertLabel, jump, count: pending.length } : null }) : compact ? /* @__PURE__ */ jsx2("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs2(
+  ] }) : page ? /* @__PURE__ */ jsx3(Bird, { people: birds, t, go, alert: urgent ? { label: alertLabel, jump, count: pending.length } : null }) : compact ? /* @__PURE__ */ jsx3("div", { className: "compact", children: people.map((p) => /* @__PURE__ */ jsxs3(
     "button",
     {
       title: `${p.label}: ${t[p.status]}`,
       onClick: () => go(p),
       children: [
-        /* @__PURE__ */ jsx2("span", { className: "avatar", children: p.label.slice(0, 2) }),
-        /* @__PURE__ */ jsx2(Mark, { t, state: p.status })
+        /* @__PURE__ */ jsx3("span", { className: "avatar", children: p.label.slice(0, 2) }),
+        /* @__PURE__ */ jsx3(Mark, { t, state: p.status })
       ]
     },
     p.name
   )) }) : roster;
-  return /* @__PURE__ */ jsxs2(
+  return /* @__PURE__ */ jsxs3(
     "section",
     {
       className: "smg",
@@ -1873,9 +1993,9 @@ Shift + ${t.copyLink}`,
       lang,
       dir: rtl ? "rtl" : "ltr",
       children: [
-        /* @__PURE__ */ jsx2("style", { children: css }),
-        /* @__PURE__ */ jsxs2("div", { className: "head", children: [
-          /* @__PURE__ */ jsxs2(
+        /* @__PURE__ */ jsx3("style", { children: css }),
+        /* @__PURE__ */ jsxs3("div", { className: "head", children: [
+          /* @__PURE__ */ jsxs3(
             "button",
             {
               className: "logo",
@@ -1887,14 +2007,14 @@ Shift + ${t.copyLink}`,
                 if (!page) host.navigate(path);
               },
               children: [
-                /* @__PURE__ */ jsx2(Bird, { mini: true, people: birds, t, go, alert: urgent }),
-                /* @__PURE__ */ jsx2("span", { children: t.name }),
-                urgent && /* @__PURE__ */ jsx2("b", { className: "alarm-count", role: "status", children: pending.length })
+                /* @__PURE__ */ jsx3(Bird, { mini: true, people: birds, t, go, alert: urgent }),
+                /* @__PURE__ */ jsx3("span", { children: t.name }),
+                urgent && /* @__PURE__ */ jsx3("b", { className: "alarm-count", role: "status", children: pending.length })
               ]
             }
           ),
-          /* @__PURE__ */ jsx2("div", { className: "end" }),
-          /* @__PURE__ */ jsx2(
+          /* @__PURE__ */ jsx3("div", { className: "end" }),
+          /* @__PURE__ */ jsx3(
             "button",
             {
               className: "sidebar-toggle",
@@ -1908,7 +2028,7 @@ Shift + ${t.copyLink}`,
                   fail(true);
                 }
               },
-              children: /* @__PURE__ */ jsxs2(
+              children: /* @__PURE__ */ jsxs3(
                 "svg",
                 {
                   "aria-hidden": "true",
@@ -1921,14 +2041,14 @@ Shift + ${t.copyLink}`,
                   strokeLinejoin: "round",
                   strokeLinecap: "round",
                   children: [
-                    /* @__PURE__ */ jsx2("rect", { x: "1.5", y: "2.5", width: "17", height: "15", rx: "2" }),
-                    /* @__PURE__ */ jsx2("path", { d: "M7 3v14 M14 7l-3 3 3 3" })
+                    /* @__PURE__ */ jsx3("rect", { x: "1.5", y: "2.5", width: "17", height: "15", rx: "2" }),
+                    /* @__PURE__ */ jsx3("path", { d: "M7 3v14 M14 7l-3 3 3 3" })
                   ]
                 }
               )
             }
           ),
-          !page && /* @__PURE__ */ jsx2(
+          !page && /* @__PURE__ */ jsx3(
             "button",
             {
               title: compact ? t.grow : t.shrink,
@@ -1939,7 +2059,7 @@ Shift + ${t.copyLink}`,
               children: "\u22EE\u22EE"
             }
           ),
-          /* @__PURE__ */ jsx2(
+          /* @__PURE__ */ jsx3(
             "button",
             {
               title: t.refresh,
@@ -1948,7 +2068,7 @@ Shift + ${t.copyLink}`,
               children: "\u21BB"
             }
           ),
-          /* @__PURE__ */ jsx2(
+          /* @__PURE__ */ jsx3(
             "button",
             {
               "aria-expanded": options,
@@ -1958,38 +2078,39 @@ Shift + ${t.copyLink}`,
             }
           )
         ] }),
-        options && /* @__PURE__ */ jsxs2("div", { className: "line tools", children: [
-          /* @__PURE__ */ jsxs2("label", { children: [
+        options && /* @__PURE__ */ jsxs3("div", { className: "line tools", style: { flexWrap: "wrap" }, children: [
+          /* @__PURE__ */ jsx3(UpdateSettings, { files: service.files, lang }),
+          /* @__PURE__ */ jsxs3("label", { children: [
             t.theme,
-            /* @__PURE__ */ jsx2(
+            /* @__PURE__ */ jsx3(
               "select",
               {
                 value: appearance.themeName,
                 onChange: (e) => appearance.setTheme(e.target.value),
-                children: appearance.availableThemes.map((item) => /* @__PURE__ */ jsx2("option", { value: item.name, children: item.label }, item.name))
+                children: appearance.availableThemes.map((item) => /* @__PURE__ */ jsx3("option", { value: item.name, children: item.label }, item.name))
               }
             )
           ] }),
-          /* @__PURE__ */ jsxs2("label", { children: [
+          /* @__PURE__ */ jsxs3("label", { children: [
             t.language,
-            /* @__PURE__ */ jsxs2(
+            /* @__PURE__ */ jsxs3(
               "select",
               {
                 value: settings.language,
                 onChange: (e) => save({ language: e.target.value }),
                 children: [
-                  /* @__PURE__ */ jsx2("option", { value: "auto", children: t.auto }),
-                  /* @__PURE__ */ jsx2("option", { value: "ru", children: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439" }),
-                  /* @__PURE__ */ jsx2("option", { value: "en", children: "English" }),
-                  /* @__PURE__ */ jsx2("option", { value: "ar", children: "\u0627\u0644\u0639\u0631\u0628\u064A\u0629" }),
-                  /* @__PURE__ */ jsx2("option", { value: "fa", children: "\u0641\u0627\u0631\u0633\u06CC" })
+                  /* @__PURE__ */ jsx3("option", { value: "auto", children: t.auto }),
+                  /* @__PURE__ */ jsx3("option", { value: "ru", children: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439" }),
+                  /* @__PURE__ */ jsx3("option", { value: "en", children: "English" }),
+                  /* @__PURE__ */ jsx3("option", { value: "ar", children: "\u0627\u0644\u0639\u0631\u0628\u064A\u0629" }),
+                  /* @__PURE__ */ jsx3("option", { value: "fa", children: "\u0641\u0627\u0631\u0633\u06CC" })
                 ]
               }
             )
           ] })
         ] }),
         (!page || target) && connection === "local" && actions,
-        copy && /* @__PURE__ */ jsx2(
+        copy && /* @__PURE__ */ jsx3(
           "div",
           {
             role: "status",
@@ -1997,9 +2118,9 @@ Shift + ${t.copyLink}`,
             children: copy.label
           }
         ),
-        undo && /* @__PURE__ */ jsxs2("div", { className: "line note", role: "status", children: [
+        undo && /* @__PURE__ */ jsxs3("div", { className: "line note", role: "status", children: [
           t.read,
-          /* @__PURE__ */ jsx2(
+          /* @__PURE__ */ jsx3(
             "button",
             {
               className: "end accent",
@@ -2008,17 +2129,17 @@ Shift + ${t.copyLink}`,
             }
           )
         ] }),
-        people.some((p) => p.failed) && /* @__PURE__ */ jsx2("small", { className: "note", role: "status", children: t.incomplete }),
-        problem && /* @__PURE__ */ jsxs2("div", { className: "note error", role: "alert", children: [
+        people.some((p) => p.failed) && /* @__PURE__ */ jsx3("small", { className: "note", role: "status", children: t.incomplete }),
+        problem && /* @__PURE__ */ jsxs3("div", { className: "note error", role: "alert", children: [
           t.failed,
-          /* @__PURE__ */ jsx2("button", { onClick: () => fail(false), children: "\xD7" })
+          /* @__PURE__ */ jsx3("button", { onClick: () => fail(false), children: "\xD7" })
         ] }),
-        /* @__PURE__ */ jsx2(
+        /* @__PURE__ */ jsx3(
           "div",
           {
             className: "scroll",
             "aria-busy": blocked,
-            children: connection !== "local" ? t.local : data.isError ? /* @__PURE__ */ jsxs2("button", { onClick: () => data.refetch(), children: [
+            children: connection !== "local" ? t.local : data.isError ? /* @__PURE__ */ jsxs3("button", { onClick: () => data.refetch(), children: [
               t.failed,
               " \xB7 ",
               t.retry
@@ -2026,10 +2147,10 @@ Shift + ${t.copyLink}`,
           },
           key(target?.profile, target?.kind)
         ),
-        !page && /* @__PURE__ */ jsxs2("div", { className: "strip section", children: [
-          /* @__PURE__ */ jsx2("button", { onClick: goHome, children: t.profiles }),
-          /* @__PURE__ */ jsx2("button", { className: "accent", onClick: () => host.navigate(path), children: t.overview }),
-          /* @__PURE__ */ jsx2(
+        !page && /* @__PURE__ */ jsxs3("div", { className: "strip section", children: [
+          /* @__PURE__ */ jsx3("button", { onClick: goHome, children: t.profiles }),
+          /* @__PURE__ */ jsx3("button", { className: "accent", onClick: () => host.navigate(path), children: t.overview }),
+          /* @__PURE__ */ jsx3(
             "button",
             {
               onClick: () => {
@@ -2084,6 +2205,7 @@ var main_default = {
       }
     };
     const service = {
+      files: ctx.files,
       toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
       save: (patch) => {
@@ -2099,13 +2221,13 @@ var main_default = {
       area: "panes",
       title: "Simurgh",
       data: { placement: "left", width: "310px" },
-      render: () => /* @__PURE__ */ jsx2(App, { service })
+      render: () => /* @__PURE__ */ jsx3(App, { service })
     });
     ctx.register({
       id: "overview",
       area: ROUTES_AREA,
       data: { path },
-      render: () => /* @__PURE__ */ jsx2(App, { service, page: true })
+      render: () => /* @__PURE__ */ jsx3(App, { service, page: true })
     });
     ctx.register({
       id: "nav",

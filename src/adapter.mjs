@@ -1,7 +1,9 @@
 import { tracker } from "./followup.mjs";
-import {needsInput} from "./attention.mjs";
+import { needsInput } from "./attention.mjs";
+import { rank } from "./model.mjs";
 export function adapter(host) {
-  const owners=new Map();
+  const owners = new Map();
+  const visible = (row) => !row.archived && !row.hidden;
   const attachTurns = tracker();
   // A string cannot disambiguate equal profile names on different connections.
   // Never retarget an existing selection if the registry changes underneath it.
@@ -38,8 +40,8 @@ export function adapter(host) {
     return routes;
   }
 
-  async function resolve(profile) {
-    const route = (await inventory()).get(profile);
+  async function resolve(profile, routes) {
+    const route = (routes ?? await inventory()).get(profile);
     if (!route) throw new Error("Missing, changed or ambiguous profile route");
     return route;
   }
@@ -57,7 +59,7 @@ export function adapter(host) {
     ) {
       throw new Error("Cannot verify session ownership");
     }
-    return page.sessions.filter((row) => !row.archived && !row.hidden);
+    return page.sessions;
   }
 
   function rpc(route, method, params = {}) {
@@ -113,57 +115,88 @@ export function adapter(host) {
     };
   }
 
-  async function snapshot(profile) {
-    const route = await resolve(profile);
-    const [projects, rows, live] = await Promise.all([
-      catalog(route),
-      persisted(route),
-      rpc(route, "session.active_list"),
-    ]);
-    const projectOf = membership(projects);
-    // active_list is process-wide. Only join stored keys from the verified
-    // page, never surface live-only rows, runtime ids, prompts or previews.
-    const activity = new Map();
-    const states = ["idle", "busy", "error", "waiting"];
-    function priority(item) {
-      if (needsInput(item.status)) return 3;
-      if (item.status === "error") return 2;
-      if (
-        item.status === "working" ||
-        item.status === "starting" ||
-        // An explicit gateway idle state beats a stale Desktop busy flag.
-        (item.status == null && busy[item.id] === true)
-      )
-        return 1;
-      return 0;
+  // A route selects a socket, not necessarily a private runtime registry.
+  // Index every returned row before filtering visibility. A key may repeat
+  // inside one lineage but must never resolve to two different sessions.
+  async function indexPages(routes) {
+    const pages = new Map(), claimed = new Set(), shared = new Set();
+    const pending = routes.values();
+    let complete = true;
+    async function worker() {
+      for (const route of pending) {
+        let rows;
+        try {
+          rows = await persisted(route);
+        } catch (error) {
+          complete = false;
+          pages.set(route.profile, { error });
+          continue;
+        }
+        const stored = new Map();
+        for (const row of rows) {
+          const keys = new Set([row.id, row._lineage_root_id, ...(row._lineage_ids ?? [])]);
+          for (const key of keys) {
+            if (!valid(key)) continue;
+            if (claimed.has(key)) shared.add(key);
+            claimed.add(key);
+            stored.set(key, visible(row) && !stored.has(key) ? row.id : null);
+          }
+        }
+        pages.set(route.profile, { rows: rows.filter(visible), stored });
+      }
     }
+    await Promise.all([worker(), worker(), worker()]);
+    return { pages, shared, complete };
+  }
+
+  function scope(routes, route) {
+    const peers = [...routes.values()].filter(r => r.connectionId === route.connectionId);
+    const signature = JSON.stringify([route.connectionId, peers.map(r => r.profile).sort()]);
+    return { peers, signature };
+  }
+
+  function activity(route, live, index) {
+    const { stored, shared, complete } = index;
     const busy = host.state?.busyBySession?.get() ?? {};
-    for (const item of live.sessions) {
-      if (
-        !valid(item.session_key) ||
-        (item.profile != null && item.profile !== route.targetProfile)
-      )
-        continue;
-      const rank = priority(item);
-      activity.set(
-        item.session_key,
-        Math.max(rank, activity.get(item.session_key) ?? 0),
-      );
+    const seen = new Set(), duplicate = new Set();
+    for (const { session_key } of live.sessions) {
+      if (seen.has(session_key)) duplicate.add(session_key);
+      seen.add(session_key);
     }
-    const stored=new Map();
+    const result = new Map();
+    for (const item of live.sessions) {
+      const key = item.session_key, id = stored.get(key);
+      if (!id) continue;
+      if (item.profile != null ? item.profile !== route.targetProfile
+        : !complete || shared.has(key) || duplicate.has(key)) continue;
+      let status = "idle";
+      if (needsInput(item.status)) status = "waiting";
+      else if (item.status === "error") status = "error";
+      else if (item.status === "working" || item.status === "starting" ||
+        (item.status == null && busy[item.id] === true)) status = "busy";
+      if (rank[status] > rank[result.get(id) ?? "idle"]) result.set(id, status);
+    }
+    return result;
+  }
+
+  async function snapshot(profile, batch = new Map()) {
+    const routes = await inventory();
+    const route = await resolve(profile, routes);
+    const { peers, signature } = scope(routes, route);
+    if (!batch.has(signature)) batch.set(signature, indexPages(peers));
+    const [projects, { pages, shared, complete }, live] = await Promise.all([
+      catalog(route), batch.get(signature), rpc(route, "session.active_list"),
+    ]);
+    const page = pages.get(profile);
+    if ("error" in page) throw page.error;
+    const { rows, stored } = page;
+    const index = { stored, shared, complete, signature };
+    const statuses = activity(route, live, index);
+    const projectOf = membership(projects);
     const snapshotData = {
       projects: projects.map(({ id, name }) => ({ id, name })),
       sessions: rows.map((row) => {
-        const keys = [
-          row.id,
-          row._lineage_root_id,
-          ...(row._lineage_ids ?? []),
-        ];
-        for(const k of keys)if(valid(k))stored.set(k,row.id);
-        const rank = keys.reduce(
-          (best, key) => Math.max(best, activity.get(key) ?? 0),
-          row.scheduler_owned ? 1 : 0,
-        );
+        const status = statuses.get(row.id) ?? (row.scheduler_owned ? "busy" : "idle");
         return {
           id: row.id,
           // Match Desktop sessionTitle. Leave the final placeholder to the locale.
@@ -176,9 +209,9 @@ export function adapter(host) {
             : {}),
           projectId: projectOf(row),
           status:
-            states[rank] === "idle" && row.end_reason === "error"
+            status === "idle" && row.end_reason === "error"
               ? "error"
-              : states[rank],
+              : status,
           unread: row.unread === true,
           updated: row.last_active || row.started_at || 0,
         };
@@ -192,13 +225,13 @@ export function adapter(host) {
         inline_images: false,
       }),
     );
-    owners.set(profile,stored);
+    owners.set(profile, index);
     return snapshotData;
   }
 
   async function open(profile, id) {
     const route = await resolve(profile);
-    if (!(await persisted(route)).some((row) => row.id === id))
+    if (!(await persisted(route)).some((row) => visible(row) && row.id === id))
       throw new Error("Session not found in profile");
     await host.openSession(id, { route, awaitHydration: true });
   }
@@ -245,19 +278,17 @@ export function adapter(host) {
   return {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
-    async liveStates(profile){
-      const route=await resolve(profile),stored=owners.get(profile);
-      const states=new Map();
-      if(!stored)return states;
-      const live=await rpc(route,'session.active_list');
-      for(const row of live.sessions){
-        if(row.profile!=null&&row.profile!==route.targetProfile)continue;
-        const id=stored.get(row.session_key);
-        if(!id)continue;
-        if(needsInput(row.status))states.set(id,'waiting');
-        else if((row.status==='working'||row.status==='starting')&&!states.has(id))states.set(id,'busy');
+    async liveStates(profile) {
+      const routes = await inventory();
+      const route = await resolve(profile, routes);
+      const index = owners.get(profile);
+      if (!index || scope(routes, route).signature !== index.signature) return new Map();
+      const live = await rpc(route, "session.active_list");
+      const result = new Map();
+      for (const [id, status] of activity(route, live, index)) {
+        if (status !== "error") result.set(id, status);
       }
-      return states;
+      return result;
     },
     open,
     create,

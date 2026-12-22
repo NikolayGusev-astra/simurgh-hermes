@@ -1,3 +1,4 @@
+import { UpdateSettings } from "./updates.jsx";
 import { useEffect, useState, useRef } from "react";
 import {
   host,
@@ -38,6 +39,7 @@ function guard() {
   if (!local()) throw Error("Local connection required");
 }
 async function read(api) {
+  const batch = new Map();
   guard();
   const names = Array.from(new Set(await api.profiles()));
   const result = [];
@@ -48,7 +50,7 @@ async function read(api) {
         name = names[i];
       guard();
       try {
-        result[i] = { name, ...(await api.snapshot(name)) };
+        result[i] = { name, ...(await api.snapshot(name, batch)) };
       } catch {
         result[i] = { name, failed: true, sessions: [], projects: [] };
       }
@@ -809,7 +811,8 @@ function App({ service, page = false }) {
         </button>
       </div>
       {options && (
-        <div className="line tools">
+        <div className="line tools" style={{flexWrap:"wrap"}}>
+          <UpdateSettings files={service.files} lang={lang}/>
           <label>
             {t.theme}
             <select
@@ -949,6 +952,7 @@ export default {
       },
     };
     const service = {
+      files: ctx.files,
       toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
       save: (patch) => {
