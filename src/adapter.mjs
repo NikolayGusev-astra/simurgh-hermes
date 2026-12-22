@@ -131,7 +131,8 @@ export function adapter(host) {
       if (
         item.status === "working" ||
         item.status === "starting" ||
-        busy[item.id] === true
+        // An explicit gateway idle state beats a stale Desktop busy flag.
+        (item.status == null && busy[item.id] === true)
       )
         return 1;
       return 0;
@@ -244,11 +245,19 @@ export function adapter(host) {
   return {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
-    async waiting(profile){
+    async liveStates(profile){
       const route=await resolve(profile),stored=owners.get(profile);
-      if(!stored)return [];
+      const states=new Map();
+      if(!stored)return states;
       const live=await rpc(route,'session.active_list');
-      return live.sessions.filter(row=>needsInput(row.status)&&(row.profile==null||row.profile===route.targetProfile)&&stored.has(row.session_key)).map(row=>stored.get(row.session_key));
+      for(const row of live.sessions){
+        if(row.profile!=null&&row.profile!==route.targetProfile)continue;
+        const id=stored.get(row.session_key);
+        if(!id)continue;
+        if(needsInput(row.status))states.set(id,'waiting');
+        else if((row.status==='working'||row.status==='starting')&&!states.has(id))states.set(id,'busy');
+      }
+      return states;
     },
     open,
     create,

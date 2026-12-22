@@ -83,16 +83,20 @@ function tracker() {
           row.last_active,
           row.transcript_revision,
           row.message_count,
-          row.rewind_count
+          row.rewind_count,
+          row.runtime_generation
         ]);
         let entry = previous?.get(row.id);
-        if (!entry || entry.revision !== revision) {
+        if (!entry || entry.revision !== revision || now >= entry.expires) {
           try {
             const page = await read2(row.id);
             if (page?.session_id !== row.id || !Array.isArray(page.rows))
               continue;
             const turn = classify(page.rows);
-            entry = { revision, turn };
+            const stale = !turn || time(row.last_active) > turn.at + 1;
+            const retry = entry?.revision === revision ? (entry.retry || 0) + 1 : 0;
+            const expires = stale ? now + Math.min(3e5, 3e3 * 2 ** Math.min(7, retry)) : Infinity;
+            entry = { revision, turn, expires, retry };
           } catch {
             continue;
           }
@@ -120,16 +124,18 @@ function nextRequest(rows, profile, focus) {
   );
   return rows[(index + 1) % rows.length];
 }
+var monitor = (s) => queue(s) === "busy" || needsInput(s.status);
 async function checkWaiting(api, people) {
-  const active = people.filter(
-    (p) => !p.failed && p.sessions.some((s) => s.status === "busy" || needsInput(s.status))
-  );
+  const active = people.filter((p) => !p.failed && p.sessions.some(monitor));
   const changes = await Promise.all(
     active.map(async (p) => {
       try {
-        const ids = new Set(await api.waiting(p.name));
-        const known = p.sessions.filter((s) => needsInput(s.status));
-        return ids.size !== known.length || known.some((s) => !ids.has(s.id));
+        const states = await api.liveStates(p.name);
+        return p.sessions.some((s) => {
+          const actual = states.get(s.id);
+          if (actual) return actual !== s.status;
+          return needsInput(s.status) || queue(s) === "busy" && !s.service;
+        });
       } catch {
         return false;
       }
@@ -234,7 +240,8 @@ function adapter(host2) {
     function priority(item) {
       if (needsInput(item.status)) return 3;
       if (item.status === "error") return 2;
-      if (item.status === "working" || item.status === "starting" || busy[item.id] === true)
+      if (item.status === "working" || item.status === "starting" || // An explicit gateway idle state beats a stale Desktop busy flag.
+      item.status == null && busy[item.id] === true)
         return 1;
       return 0;
     }
@@ -326,11 +333,19 @@ function adapter(host2) {
   return {
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
-    async waiting(profile) {
+    async liveStates(profile) {
       const route = await resolve(profile), stored = owners.get(profile);
-      if (!stored) return [];
+      const states = /* @__PURE__ */ new Map();
+      if (!stored) return states;
       const live = await rpc(route, "session.active_list");
-      return live.sessions.filter((row) => needsInput(row.status) && (row.profile == null || row.profile === route.targetProfile) && stored.has(row.session_key)).map((row) => stored.get(row.session_key));
+      for (const row of live.sessions) {
+        if (row.profile != null && row.profile !== route.targetProfile) continue;
+        const id2 = stored.get(row.session_key);
+        if (!id2) continue;
+        if (needsInput(row.status)) states.set(id2, "waiting");
+        else if ((row.status === "working" || row.status === "starting") && !states.has(id2)) states.set(id2, "busy");
+      }
+      return states;
     },
     open,
     create
@@ -989,23 +1004,22 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             i
           );
         }),
-        /* @__PURE__ */ jsxs("g", { pointerEvents: "none", "aria-hidden": "true", stroke: "var(--paper)", strokeLinejoin: "miter", children: [
-          /* @__PURE__ */ jsx("path", { fill: "var(--gold)", strokeWidth: "2", d: "M220 39 233 76 220 86 207 76Z M220 89 236 100 220 144 204 100Z M220 149 233 177 220 209 207 177Z" }),
-          /* @__PURE__ */ jsx(
-            "g",
-            {
-              className: alert ? "eye-facets alarm-eyes" : "eye-facets ready-eyes",
-              strokeWidth: mini ? 5 : 2.5,
-              children: [false, true].map((mirror) => /* @__PURE__ */ jsx(
-                "path",
-                {
-                  transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
-                  d: mini ? "M166 64 216 85 216 111 185 102Z" : "M190 73 218 86 216 99 200 93Z"
-                },
-                String(mirror)
-              ))
-            }
-          )
+        /* @__PURE__ */ jsxs("g", { pointerEvents: "none", "aria-hidden": "true", fill: "var(--gold)", children: [
+          /* @__PURE__ */ jsx("path", { stroke: "var(--paper)", strokeWidth: "2", d: "M220 144 202 103 220 92 238 103Z M220 149 233 177 220 209 207 177Z" }),
+          /* @__PURE__ */ jsxs("g", { transform: mini ? "translate(220 85) scale(1.34 1.12) translate(-220 -85)" : void 0, children: [
+            /* @__PURE__ */ jsx("path", { className: "bird-head", stroke: "var(--paper)", strokeWidth: "2.4", d: "M220 36 228 57 239 66 244 81 240 96 230 105 220 119 210 105 200 96 196 81 201 66 212 57Z" }),
+            /* @__PURE__ */ jsx("path", { fill: "var(--paper)", opacity: ".17", d: "M220 41 220 74 203 67 213 59Z M220 74 237 67 242 81 238 95 228 104Z" }),
+            /* @__PURE__ */ jsx("path", { fill: "var(--paper)", opacity: ".68", d: "M220 88 228 97 220 116 212 97Z" }),
+            /* @__PURE__ */ jsx("path", { d: "M220 91 225 97 220 109Z" }),
+            /* @__PURE__ */ jsx("g", { className: alert ? "eye-facets alarm-eyes" : "eye-facets ready-eyes", children: [false, true].map((mirror) => /* @__PURE__ */ jsx(
+              "path",
+              {
+                transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
+                d: mini ? "M202 77 215 82 213 92 204 89Z" : "M204 79 214 83 212 89 206 87Z"
+              },
+              String(mirror)
+            )) })
+          ] })
         ] })
       ]
     }
@@ -1205,7 +1219,7 @@ function matchesSession(profile, s, folder, query) {
 
 // src/style.mjs
 var css = `
-.smg .ready-eyes{fill:#20ec86;filter:drop-shadow(0 0 2px #0bd37080)}.smg .alarm-eyes{fill:#ff3048;filter:drop-shadow(0 0 3px #ff123499);animation:smg-alert 1.25s ease-in-out infinite}.smg .logo .eye-facets{stroke:#11232c;filter:none}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
+.smg .eye-facets{stroke:#332a21;stroke-width:1.2;stroke-linejoin:round}.smg .ready-eyes{fill:#20ec86}.smg .alarm-eyes{fill:#ff3048;animation:smg-alert 1.25s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
 @keyframes smg-alert{0%,100%{opacity:1}50%{opacity:.38}}@media(prefers-reduced-motion:reduce){.smg .alarm-eyes{animation:none}}
 
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
@@ -1356,7 +1370,7 @@ function App({ service, page = false }) {
   const lang = locale(settings.language, useI18n().locale, navigator.language), t = strings[lang], rtl = ["fa", "ar"].includes(lang);
   const [target, select] = useState2(null), [query, search] = useState2(""), [scope, filter] = useState2(""), [options, configure] = useState2(false), [compact, shrink] = useState2(false), [problem, fail] = useState2(false), [blocked, block] = useState2(false), lock = useRef(false);
   const data = useQuery({
-    queryKey: [id, "roster", connection, "followup48-v2"],
+    queryKey: [id, "roster", connection, "followup48-v3"],
     enabled: connection === "local",
     queryFn: () => read(api),
     refetchInterval: 2e4,
@@ -1387,6 +1401,19 @@ function App({ service, page = false }) {
       if (seq === copySeq.current) setCopy({ label: t.copyError, error: true });
     }
   }
+  useEffect(() => {
+    if (connection !== "local" || !data.data) return;
+    const marks = { ...prefs.get().dismissed };
+    let changed = false;
+    for (const p of data.data) for (const s of p.sessions) {
+      const k = key(p.name, s.id), mark = marks[k];
+      if (mark && s.turn && s.turn.at > mark.at) {
+        delete marks[k];
+        changed = true;
+      }
+    }
+    if (changed) save({ dismissed: marks });
+  }, [data.data, connection]);
   const refetch = data.refetch;
   useEffect(() => {
     if (connection !== "local") return;
@@ -1407,7 +1434,7 @@ function App({ service, page = false }) {
   }, [connection, refetch]);
   useQuery({
     queryKey: [id, "attention", connection],
-    enabled: connection === "local" && !!data.data?.some((p) => p.sessions.some((s) => s.status === "waiting" || s.status === "busy")),
+    enabled: connection === "local" && !!data.data?.some((p) => p.sessions.some(monitor)),
     queryFn: async () => {
       guard();
       if (await checkWaiting(api, data.data || [])) {

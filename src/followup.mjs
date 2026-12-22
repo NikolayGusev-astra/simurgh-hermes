@@ -100,15 +100,24 @@ export function tracker() {
           row.transcript_revision,
           row.message_count,
           row.rewind_count,
+          row.runtime_generation,
         ]);
         let entry = previous?.get(row.id);
-        if (!entry || entry.revision !== revision) {
+        if (!entry || entry.revision !== revision || now >= entry.expires) {
           try {
             const page = await read(row.id);
             if (page?.session_id !== row.id || !Array.isArray(page.rows))
               continue;
             const turn = classify(page.rows);
-            entry = { revision, turn };
+            // The list and transcript come from different reads. Never pin an
+            // older reply (possibly dismissed) to a newer list revision forever.
+            const stale = !turn || time(row.last_active) > turn.at + 1;
+            const retry =
+              entry?.revision === revision ? (entry.retry || 0) + 1 : 0;
+            const expires = stale
+              ? now + Math.min(300000, 3000 * 2 ** Math.min(7, retry))
+              : Infinity;
+            entry = { revision, turn, expires, retry };
           } catch {
             continue;
           }

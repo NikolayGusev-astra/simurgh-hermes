@@ -28,7 +28,7 @@ import { Bird, Mark } from "./bird.jsx";
 import { themes, paint } from "./themes.mjs";
 import { projectQueue, dueAt, markReply } from "./followup.mjs";
 import { sessionText, matchesSession, profileLabel } from "./identity.mjs";
-import { requests, nextRequest, checkWaiting } from "./attention.mjs";
+import { requests, nextRequest, checkWaiting, monitor } from "./attention.mjs";
 import { css } from "./style.mjs";
 const kinds = ["inbox", "artifacts", "cron", "create"],
   path = "/simurgh",
@@ -210,7 +210,7 @@ function App({ service, page = false }) {
     [blocked, block] = useState(false),
     lock = useRef(false);
   const data = useQuery({
-    queryKey: [id, "roster", connection, "followup48-v2"],
+    queryKey: [id, "roster", connection, "followup48-v3"],
     enabled: connection === "local",
     queryFn: () => read(api),
     refetchInterval: 20000,
@@ -241,6 +241,17 @@ function App({ service, page = false }) {
       if (seq === copySeq.current) setCopy({ label: t.copyError, error: true });
     }
   }
+  // Forget only the exact old receipt once a later turn is actually observed.
+  // Opening a session or merely refreshing the roster must not re-arm it.
+  useEffect(()=>{
+    if(connection!=="local"||!data.data)return;
+    const marks={...prefs.get().dismissed};let changed=false;
+    for(const p of data.data)for(const s of p.sessions){
+      const k=key(p.name,s.id),mark=marks[k];
+      if(mark&&s.turn&&s.turn.at>mark.at){delete marks[k];changed=true}
+    }
+    if(changed)save({dismissed:marks});
+  },[data.data,connection]);
   const refetch = data.refetch;
   useEffect(() => {
     if (connection !== "local") return;
@@ -260,7 +271,7 @@ function App({ service, page = false }) {
     };
   }, [connection, refetch]);
   // One shared lightweight poll for pane and overview. No transcript reads on this path.
-  useQuery({queryKey:[id,'attention',connection],enabled:connection==='local'&&!!data.data?.some(p=>p.sessions.some(s=>s.status==='waiting'||s.status==='busy')),
+  useQuery({queryKey:[id,'attention',connection],enabled:connection==='local'&&!!data.data?.some(p=>p.sessions.some(monitor)),
     queryFn:async()=>{guard();if(await checkWaiting(api,data.data||[])){guard();await refetch({cancelRefetch:false})}return true},
     refetchInterval:3000,refetchIntervalInBackground:true,retry:false,staleTime:2000,gcTime:0});
   const people = recentProfiles(data.data || []).map((p) => {

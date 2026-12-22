@@ -97,7 +97,7 @@ test("service runs do not inflate Home; user and peer chats stay accessible", as
 test('fast poll matches stored lineage, rejects other owners, drops answered prompts',async()=>{
  const {api,live}=fixture(); await api.snapshot('work');
  live.push({session_key:'tip',profile:'wrong',status:'waiting'},{session_key:'hidden',status:'waiting'});
- assert.deepEqual(await api.waiting('work'),['tip']);live[0].status='working';assert.deepEqual(await api.waiting('work'),[]);
+ assert.deepEqual([...await api.liveStates('work')],[['tip','waiting']]);live[0].status='working';assert.deepEqual([...await api.liveStates('work')],[['tip','busy']]);
 });
 test("Desktop title precedence: explicit name, preview, then untitled", async () => {
   const { api, page } = fixture();
@@ -196,10 +196,12 @@ test("project draft retains the socket until hydration", async () => {
 
 test("runtime busy is joined by session_key, wrong profile signals are ignored", async () => {
   const { api, live, host } = fixture();
-  live[0].status = "idle";
+  delete live[0].status;
   live.push({ profile: "default", session_key: "tip", status: "waiting" });
   host.state = { busyBySession: { get: () => ({ runtime: true }) } };
   assert.equal((await api.snapshot("work")).sessions[0].status, "busy");
+  live[0].status="idle";
+  assert.equal((await api.snapshot("work")).sessions[0].status,"idle");
 });
 
 test("hydration failure releases the lease without a second create", async () => {

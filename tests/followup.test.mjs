@@ -55,6 +55,30 @@ test("same timestamp, different row is a new reminder", () => {
 
 const base = 1800000000000,
   hour = 3600000;
+test("a stale response immediately after resume must not stick to the old read receipt", async () => {
+  const { get, row, tail } = fixture();
+  const s = { ...(await get(base)), id: "s" };
+  const marks = markReply({}, "work", s, base);
+  row.last_active += 30;
+  row.transcript_revision++;
+  row.message_count = 3;
+  const stale = await get(base + 30000);
+  assert.equal(
+    projectQueue({ ...stale, id: "s" }, "work", marks, base + 30000).queue,
+    "idle",
+  );
+  tail.push({
+    role: "assistant",
+    row_id: 3,
+    text: "new reply",
+    timestamp: base / 1000 + 30,
+  });
+  const fresh = await get(base + 34000);
+  assert.equal(
+    projectQueue({ ...fresh, id: "s" }, "work", marks, base + 34000).queue,
+    "waiting",
+  );
+});
 function fixture() {
   const cache = tracker();
   let calls = 0;
