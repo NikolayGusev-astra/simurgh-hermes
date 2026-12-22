@@ -112,16 +112,16 @@ export function Bird({ people, t, go, mini = false, alert = null }) {
           </g>
         );
       })}
-      <path
-        pointerEvents="none"
-        fill="var(--gold)"
-        stroke="var(--paper)"
-        strokeWidth="2"
-        d="M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
-      />
-      {alert?<g className="alarm-eyes" pointerEvents="none" aria-hidden="true">
-      {(mini?[199,241]:[212,228]).map(x=><g key={x}><circle cx={x} cy="87" r={mini?36:14} fill="#ff243c" opacity=".26"/><circle cx={x} cy="87" r={mini?19:6} stroke="#4f0112" strokeWidth="1.5" fill="#ff1740"/><circle cx={x-1} cy="85" r={mini?5:2} fill="#fff1dc"/></g>)}
-      </g>:<circle pointerEvents="none" cx="226" cy="86" r="3" fill="var(--paper)" />}
+      <g pointerEvents="none" aria-hidden="true" stroke="var(--paper)" strokeLinejoin="miter">
+        <path fill="var(--gold)" strokeWidth="2" d="M220 39 233 76 220 86 207 76Z M220 89 236 100 220 144 204 100Z M220 149 233 177 220 209 207 177Z" />
+        <g className={alert ? "eye-facets alarm-eyes" : "eye-facets ready-eyes"}
+           strokeWidth={mini ? 5 : 2.5}>
+          {[false, true].map(mirror => (
+            <path key={String(mirror)} transform={mirror ? "translate(440 0) scale(-1 1)" : undefined}
+              d={mini ? "M166 64 216 85 216 111 185 102Z" : "M190 73 218 86 216 99 200 93Z"} />
+          ))}
+        </g>
+      </g>
     </svg>
   );
   if (mini) return svg;

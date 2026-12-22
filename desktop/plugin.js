@@ -989,21 +989,24 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             i
           );
         }),
-        /* @__PURE__ */ jsx(
-          "path",
-          {
-            pointerEvents: "none",
-            fill: "var(--gold)",
-            stroke: "var(--paper)",
-            strokeWidth: "2",
-            d: "M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
-          }
-        ),
-        alert ? /* @__PURE__ */ jsx("g", { className: "alarm-eyes", pointerEvents: "none", "aria-hidden": "true", children: (mini ? [199, 241] : [212, 228]).map((x) => /* @__PURE__ */ jsxs("g", { children: [
-          /* @__PURE__ */ jsx("circle", { cx: x, cy: "87", r: mini ? 36 : 14, fill: "#ff243c", opacity: ".26" }),
-          /* @__PURE__ */ jsx("circle", { cx: x, cy: "87", r: mini ? 19 : 6, stroke: "#4f0112", strokeWidth: "1.5", fill: "#ff1740" }),
-          /* @__PURE__ */ jsx("circle", { cx: x - 1, cy: "85", r: mini ? 5 : 2, fill: "#fff1dc" })
-        ] }, x)) }) : /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" })
+        /* @__PURE__ */ jsxs("g", { pointerEvents: "none", "aria-hidden": "true", stroke: "var(--paper)", strokeLinejoin: "miter", children: [
+          /* @__PURE__ */ jsx("path", { fill: "var(--gold)", strokeWidth: "2", d: "M220 39 233 76 220 86 207 76Z M220 89 236 100 220 144 204 100Z M220 149 233 177 220 209 207 177Z" }),
+          /* @__PURE__ */ jsx(
+            "g",
+            {
+              className: alert ? "eye-facets alarm-eyes" : "eye-facets ready-eyes",
+              strokeWidth: mini ? 5 : 2.5,
+              children: [false, true].map((mirror) => /* @__PURE__ */ jsx(
+                "path",
+                {
+                  transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
+                  d: mini ? "M166 64 216 85 216 111 185 102Z" : "M190 73 218 86 216 99 200 93Z"
+                },
+                String(mirror)
+              ))
+            }
+          )
+        ] })
       ]
     }
   );
@@ -1202,8 +1205,8 @@ function matchesSession(profile, s, folder, query) {
 
 // src/style.mjs
 var css = `
-.smg .logo:has(.alarm-count) .alarm-eyes{filter:drop-shadow(0 0 7px #ff1234)}.smg .alarm-eyes{animation:smg-alert 1.25s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
-@keyframes smg-alert{0%,100%{opacity:1}50%{opacity:.23}}@media(prefers-reduced-motion:reduce){.smg .alarm-eyes{animation:none}}
+.smg .ready-eyes{fill:#20ec86;filter:drop-shadow(0 0 2px #0bd37080)}.smg .alarm-eyes{fill:#ff3048;filter:drop-shadow(0 0 3px #ff123499);animation:smg-alert 1.25s ease-in-out infinite}.smg .logo .eye-facets{stroke:#11232c;filter:none}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
+@keyframes smg-alert{0%,100%{opacity:1}50%{opacity:.38}}@media(prefers-reduced-motion:reduce){.smg .alarm-eyes{animation:none}}
 
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
