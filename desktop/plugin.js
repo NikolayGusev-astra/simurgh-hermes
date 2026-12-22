@@ -919,6 +919,7 @@ function birdZones(shown, legacySix) {
     const extra = section + 6;
     const start = Math.floor(section / 2) * 5;
     for (let j = 0; j < 5; j++) {
+      if (section >= 4 && j >= 3) continue;
       const owner = j >= 3 && extra < zones.length ? extra : base;
       zones[owner].paths.push({ d: feathers[start + j], j, mirror: section % 2, top: section < 2 });
     }
@@ -938,7 +939,7 @@ function Bird({ people, t, go, mini = false, alert = null }) {
   const svg = /* @__PURE__ */ jsxs(
     "svg",
     {
-      viewBox: "0 0 440 326",
+      viewBox: "0 -38 440 364",
       "aria-hidden": mini || void 0,
       onMouseLeave: () => set(null),
       children: [
@@ -1004,23 +1005,34 @@ function Bird({ people, t, go, mini = false, alert = null }) {
             i
           );
         }),
-        /* @__PURE__ */ jsxs("g", { pointerEvents: "none", "aria-hidden": "true", fill: "var(--gold)", children: [
-          /* @__PURE__ */ jsx("path", { stroke: "var(--paper)", strokeWidth: "2", d: "M220 144 202 103 220 92 238 103Z M220 149 233 177 220 209 207 177Z" }),
-          /* @__PURE__ */ jsxs("g", { transform: mini ? "translate(220 85) scale(1.34 1.12) translate(-220 -85)" : void 0, children: [
-            /* @__PURE__ */ jsx("path", { className: "bird-head", stroke: "var(--paper)", strokeWidth: "2.4", d: "M220 36 228 57 239 66 244 81 240 96 230 105 220 119 210 105 200 96 196 81 201 66 212 57Z" }),
-            /* @__PURE__ */ jsx("path", { fill: "var(--paper)", opacity: ".17", d: "M220 41 220 74 203 67 213 59Z M220 74 237 67 242 81 238 95 228 104Z" }),
-            /* @__PURE__ */ jsx("path", { fill: "var(--paper)", opacity: ".68", d: "M220 88 228 97 220 116 212 97Z" }),
-            /* @__PURE__ */ jsx("path", { d: "M220 91 225 97 220 109Z" }),
-            /* @__PURE__ */ jsx("g", { className: alert ? "eye-facets alarm-eyes" : "eye-facets ready-eyes", children: [false, true].map((mirror) => /* @__PURE__ */ jsx(
-              "path",
-              {
-                transform: mirror ? "translate(440 0) scale(-1 1)" : void 0,
-                d: mini ? "M202 77 215 82 213 92 204 89Z" : "M204 79 214 83 212 89 206 87Z"
-              },
-              String(mirror)
-            )) })
-          ] })
-        ] })
+        /* @__PURE__ */ jsx(
+          "path",
+          {
+            className: "bird-head",
+            pointerEvents: "none",
+            fill: "var(--gold)",
+            stroke: "var(--paper)",
+            strokeWidth: "2",
+            d: "M220 39 230 78 253 87 233 97 220 144 205 100 216 82Z M220 149 233 177 220 209 207 177Z"
+          }
+        ),
+        /* @__PURE__ */ jsx("circle", { pointerEvents: "none", cx: "226", cy: "86", r: "3", fill: "var(--paper)" }),
+        /* @__PURE__ */ jsxs(
+          "g",
+          {
+            pointerEvents: "none",
+            "aria-hidden": "true",
+            className: alert ? "crown alarm-crown" : "crown",
+            transform: `translate(220 29) scale(${mini ? "1.20 .72" : ".94 .68"}) translate(-220 -100)`,
+            children: [
+              ["translate(-7 0)", "translate(447 0) scale(-1 1)"].map((transform) => /* @__PURE__ */ jsxs("g", { transform, stroke: "var(--paper)", strokeWidth: "1.6", children: [
+                /* @__PURE__ */ jsx("path", { opacity: ".85", d: feathers[13] }),
+                /* @__PURE__ */ jsx("path", { opacity: ".66", d: feathers[14] })
+              ] }, transform)),
+              /* @__PURE__ */ jsx("path", { d: "M220 29 230 72 220 100 210 72Z", stroke: "var(--paper)", strokeWidth: "1.7" })
+            ]
+          }
+        )
       ]
     }
   );
@@ -1028,7 +1040,7 @@ function Bird({ people, t, go, mini = false, alert = null }) {
   return /* @__PURE__ */ jsxs("div", { className: "stage", children: [
     /* @__PURE__ */ jsxs("div", { className: "sky", children: [
       svg,
-      alert && /* @__PURE__ */ jsx("button", { type: "button", className: "eye-target", onClick: alert.jump, "aria-label": alert.label, title: alert.label }),
+      alert && /* @__PURE__ */ jsx("button", { type: "button", className: "crown-target", onClick: alert.jump, "aria-label": alert.label, title: alert.label }),
       current && /* @__PURE__ */ jsxs(
         "div",
         {
@@ -1219,8 +1231,8 @@ function matchesSession(profile, s, folder, query) {
 
 // src/style.mjs
 var css = `
-.smg .eye-facets{stroke:#332a21;stroke-width:1.2;stroke-linejoin:round}.smg .ready-eyes{fill:#20ec86}.smg .alarm-eyes{fill:#ff3048;animation:smg-alert 1.25s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .eye-target{position:absolute;inset-inline-start:44%;top:20%;width:12%;height:14%;min-height:0;padding:0;background:transparent}.smg .sky .eye-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
-@keyframes smg-alert{0%,100%{opacity:1}50%{opacity:.38}}@media(prefers-reduced-motion:reduce){.smg .alarm-eyes{animation:none}}
+.smg .crown{fill:var(--gold);filter:drop-shadow(0 0 4px #ffd48666)}.smg .alarm-crown{fill:#ff4050;animation:smg-alert 1.5s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .crown-target{position:absolute;inset-inline-start:39%;top:1%;width:22%;height:18%;min-height:0;padding:0;background:transparent}.smg .sky .crown-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
+@keyframes smg-alert{0%,100%{filter:drop-shadow(0 0 4px #ff3355) drop-shadow(0 0 9px #ff12349e);fill:#ff4755}50%{filter:drop-shadow(0 0 2px #fb303870);fill:#c92133}}@media(prefers-reduced-motion:reduce){.smg .alarm-crown{animation:none;filter:drop-shadow(0 0 4px #ff3355)}}
 
 .smg{--paper:var(--ui-bg-editor,Canvas);--ink:var(--ui-text-primary,CanvasText);--muted:var(--ui-text-secondary,GrayText);--edge:var(--ui-stroke-secondary,GrayText);--gold:var(--ui-accent,Highlight);--ok:var(--ui-success,#279b80);--warn:var(--ui-warning,#d58628);--bad:var(--ui-error,#d75050);--round:7px;display:flex;flex-direction:column;text-align:start;isolation:isolate;width:100%;height:100%;min-height:0;min-width:0;color:var(--ink);background:var(--paper);font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Tahoma,sans-serif;container:sim / inline-size}
 
