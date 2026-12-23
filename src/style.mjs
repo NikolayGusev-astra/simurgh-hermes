@@ -1,4 +1,32 @@
 export const css = `
+.smg .sg-field{position:relative}
+.smg .sg-field button.sg-bird{position:absolute;inset-inline-end:2%;top:clamp(14px,5cqw,65px);width:clamp(64px,19cqw,228px);background:none;z-index:2}
+.smg .sg-field .sg-bird svg{width:100%;height:auto;transform-origin:50% 56%;animation:sg-glide 6.4s ease-in-out infinite;filter:drop-shadow(0 5px 5px #142a4740) drop-shadow(0 1px 1px #162b5299)}
+.smg .sg-field .sg-bird:hover svg,.smg .sg-field .sg-bird:focus-visible svg{animation-play-state:paused;filter:drop-shadow(0 0 6px var(--gold))}
+.smg[dir=rtl] .sg-bird svg{scale:-1 1}
+
+@keyframes sg-glide{0%,100%{transform:translateY(-5%) rotate(-5deg)}50%{transform:translate(var(--sg-inward,-5%),7%) rotate(2deg)}}
+@media(prefers-reduced-motion:reduce){.smg .sg-field .sg-bird svg{animation:none}}
+@container sim (max-width:850px){.smg .sg-field button.sg-bird{top:0;width:19cqw;inset-inline-end:0}.smg .sg-field .stage{padding-top:20px}}
+
+.smg{position:relative}
+.smg button.sg-bird{padding:1px;flex:none;position:relative;display:grid;place-items:center}
+.smg .sg-bird b{position:absolute;inset-inline-end:0;top:0}
+.smg .sg-bird svg{overflow:visible;filter:drop-shadow(0 1px 1px #182f4980)}
+.smg .sg-bird:hover svg{filter:drop-shadow(0 0 3px var(--gold))}
+.smg .sg-bird[data-on=true] :is(polygon,path:first-of-type){animation:sg-sweep 2s linear infinite}
+.smg .sg-bird[data-on=true] path:first-of-type{animation-delay:-1.28s}
+@keyframes sg-sweep{0%,36%,100%{filter:none}12%{fill:#fff0dd;filter:drop-shadow(0 0 4px #ff0808)}22%{fill:#fa2638;filter:drop-shadow(0 0 3px #fb1515)}}
+@media(prefers-reduced-motion:reduce){.smg .sg-bird[data-on=true] :is(polygon,path:first-of-type){animation:none;filter:drop-shadow(0 0 2px #fa2536)}}
+.smg .sg-panel{position:absolute;inset:44px 0 0;z-index:8;background:var(--paper);display:flex;flex-direction:column;overflow-wrap:anywhere;font-size:12px}
+.smg .sg-panel header,.smg .sg-panel footer{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;border-block:1px solid var(--edge)}
+.smg .sg-panel footer button{background:var(--gold);color:var(--paper);font-weight:bold;flex:auto;text-align:center}
+.smg .sg-panel .sg-list{padding:6px 12px;overflow:auto;flex:1;overscroll-behavior:contain}
+.smg .sg-panel article{border-inline-start:2px solid var(--gold);padding:4px 8px;margin-block:12px;background:color-mix(in srgb,var(--gold) 5%,transparent)}
+.smg .sg-panel h4{margin:12px 0 4px}.smg .sg-panel summary{cursor:pointer}
+.smg .sg-options{display:flex;flex-wrap:wrap;gap:3px;margin-block:6px}
+.smg .sg-options button{flex:auto;text-align:center;border:1px solid var(--edge)}
+.smg .sg-options [aria-pressed=true]{color:var(--gold);border-color:currentColor;background:color-mix(in srgb,var(--gold) 12%,transparent)}
 .smg .smg-live{margin:0 6px 6px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .smg .smg-live summary{cursor:pointer;padding:3px 0}
 .smg .smg-live summary:hover{color:var(--gold)}

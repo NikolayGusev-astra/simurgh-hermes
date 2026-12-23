@@ -1,3 +1,4 @@
+import { gullApi } from "./gull.mjs";
 import { tracker } from "./followup.mjs";
 import { needsInput } from "./attention.mjs";
 import { rank } from "./model.mjs";
@@ -284,6 +285,7 @@ export function adapter(host) {
   }
 
   return {
+    gull: gullApi({ resolve, persisted, rpc }),
     profiles: async () => [...(await inventory()).keys()],
     snapshot,
     async liveStates(profile) {

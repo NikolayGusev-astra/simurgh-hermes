@@ -1,3 +1,6 @@
+import { GullButton, GullPanel } from './Gull.jsx';
+import { questions, asked } from './questions.mjs';
+import { supervisor } from './supervisor.mjs';
 import { Live, LiveMode } from './Live.jsx';
 import { createLog, types } from './activity.mjs';
 import { UpdateSettings } from "./updates.jsx";
@@ -197,6 +200,7 @@ function List({ rows, render, t }) {
 function App({ service, page = false }) {
   const { prefs, save, api, client } = service,
     settings = useValue(prefs),
+    awaiting = useValue(service.questions),
     focus = useValue(host.state.focusedStoredSessionId),
     profile = useValue(host.state.focusedSessionProfile),
     connection = useValue(host.state.connectionId);
@@ -209,6 +213,7 @@ function App({ service, page = false }) {
     [query, search] = useState(""),
     [scope, filter] = useState(""),
     [options, configure] = useState(false),
+    [gull, showGull] = useState(false),
     [compact, shrink] = useState(false),
     [problem, fail] = useState(false),
     [blocked, block] = useState(false),
@@ -264,7 +269,7 @@ function App({ service, page = false }) {
       clearTimeout(timer);
       timer = setTimeout(() => void refetch({ cancelRefetch: false }), 350);
     }
-    const subscriptions=['clarify.request','approval.request','clarify.resolved','approval.resolved','turn.completed'].map(type=>host.onEvent?.(type,update));
+    const subscriptions=['clarify.request','approval.request','clarify.resolved','approval.resolved','clarify.settled','approval.settled','turn.completed'].map(type=>host.onEvent?.(type,update));
     const off = host.state.busyBySession?.listen?.(update);
     const stop = host.state.awaitingResponse?.listen?.(update);
     return () => {
@@ -280,7 +285,7 @@ function App({ service, page = false }) {
     refetchInterval:3000,refetchIntervalInBackground:true,retry:false,staleTime:2000,gcTime:0});
   const people = recentProfiles(data.data || []).map((p) => {
     p.sessions = p.sessions.map((s) =>
-      projectQueue(s, p.name, settings.dismissed, now),
+      projectQueue(asked(awaiting,p.name,s,{runtime:host.state.focusedSessionId?.get(),profile,id:focus})?{...s,status:'waiting'}:s, p.name, settings.dismissed, now),
     );
     const folders = buckets(p, t.none, t.serviceSessions),
       session = destination(p, settings.last[key(p.name)]),
@@ -355,7 +360,7 @@ function App({ service, page = false }) {
       : p.session
         ? open(p, p.session.id)
         : show(p, "create");
-  const jump=()=>{if(urgent)return open(urgent.p,urgent.s.id)};
+  const jump=()=>{showGull(false);if(urgent)return open(urgent.p,urgent.s.id)};
   const birds=people.map(p=>{const target=pending.find(item=>item.p===p);return target?{...p,session:target.s,project:p.folders.find(f=>f.items.includes(target.s))?.name}:p});
   const goHome = () => {
     select(null);
@@ -713,7 +718,10 @@ function App({ service, page = false }) {
       )}
     </>
   ) : page ? (
-    <Bird people={birds} t={t} go={go} alert={urgent?{label:alertLabel,jump,count:pending.length}:null} />
+    <div className="sg-field">
+      <Bird people={birds} t={t} go={go} alert={urgent?{label:alertLabel,jump,count:pending.length}:null} />
+      <GullButton lang={lang} manager={service.manager} shown={gull} toggle={()=>{configure(false);showGull(!gull)}}/>
+    </div>
   ) : compact ? (
     <div className="compact">
       {people.map((p) => (
@@ -814,7 +822,9 @@ function App({ service, page = false }) {
         >
           ⚙
         </button>
+        {(!page || target || gull) && connection === 'local' && data.data && <GullButton lang={lang} manager={service.manager} shown={gull} toggle={()=>{configure(false);showGull(!gull)}}/>}
       </div>
+      {gull && connection==='local' && data.data && <GullPanel people={people} lang={lang} service={service} refresh={refetch} close={()=>showGull(false)} open={(p,sid)=>{showGull(false);open(p,sid)}}/>}
       {options && (
         <div className="line tools" style={{flexWrap:"wrap"}}>
           <LiveMode lang={lang} mode={settings.liveMode} save={save} />
@@ -965,6 +975,7 @@ export default {
     ctx.onDispose(host.state.connectionId.listen(log.clear));
     const service = {
       log,
+      questions: questions(ctx,atom,host),
       files: ctx.files,
       toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
@@ -977,6 +988,7 @@ export default {
       api: adapter(scoped),
       client: resources(scoped),
     };
+    service.manager = supervisor(service, ctx, atom, local);
     ctx.register({
       id: "tree",
       area: "panes",

@@ -43,7 +43,7 @@ export function projectQueue(s, profile, marks, now = Date.now()) {
     unread: !dismissed && s.unread,
   };
 }
-function classify(rows) {
+export function classify(rows) {
   // The latest page is still in chronological order. Ignore system bookkeeping.
   for (let i = rows.length - 1; i >= 0; i--) {
     const m = rows[i];
