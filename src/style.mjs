@@ -1,4 +1,8 @@
 export const css = `
+.smg .smg-live{margin:0 6px 6px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.smg .smg-live summary{cursor:pointer;padding:3px 0}
+.smg .smg-live summary:hover{color:var(--gold)}
+.smg .smg-live>div{border-inline-start:2px solid var(--edge);padding:3px 8px}
 .smg .crown{fill:var(--gold);filter:drop-shadow(0 0 4px #ffd48666)}.smg .alarm-crown{fill:#ff4050;animation:smg-alert 1.5s ease-in-out infinite}.smg .alarm-count{background:#bd1032;color:#fff;min-width:17px;border-radius:20px;padding:2px 4px;line-height:1.2;font:600 11px/1.2 system-ui;text-align:center;flex:none}.smg .urgent-action{border:1px solid #ee485c;justify-content:center;margin-block:8px}.smg .sky .crown-target{position:absolute;inset-inline-start:39%;top:1%;width:22%;height:18%;min-height:0;padding:0;background:transparent}.smg .sky .crown-target:hover{background:transparent}.smg .logo:has(.alarm-count){gap:2px}.smg .logo:has(.alarm-count) span{display:none}
 @keyframes smg-alert{0%,100%{filter:drop-shadow(0 0 4px #ff3355) drop-shadow(0 0 9px #ff12349e);fill:#ff4755}50%{filter:drop-shadow(0 0 2px #fb303870);fill:#c92133}}@media(prefers-reduced-motion:reduce){.smg .alarm-crown{animation:none;filter:drop-shadow(0 0 4px #ff3355)}}
 

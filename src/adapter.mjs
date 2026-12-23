@@ -155,7 +155,12 @@ export function adapter(host) {
     return { peers, signature };
   }
 
-  function activity(route, live, index) {
+  function activity(route, live, index, runtime) {
+    const ids = new Set(), collisions = new Set();
+    for (const { id } of live.sessions) {
+      if (ids.has(id)) collisions.add(id);
+      ids.add(id);
+    }
     const { stored, shared, complete } = index;
     const busy = host.state?.busyBySession?.get() ?? {};
     const seen = new Set(), duplicate = new Set();
@@ -169,6 +174,7 @@ export function adapter(host) {
       if (!id) continue;
       if (item.profile != null ? item.profile !== route.targetProfile
         : !complete || shared.has(key) || duplicate.has(key)) continue;
+      if (runtime) runtime.set(id, runtime.has(id) || collisions.has(item.id) ? null : item.id);
       let status = "idle";
       if (needsInput(item.status)) status = "waiting";
       else if (item.status === "error") status = "error";
@@ -191,7 +197,8 @@ export function adapter(host) {
     if ("error" in page) throw page.error;
     const { rows, stored } = page;
     const index = { stored, shared, complete, signature };
-    const statuses = activity(route, live, index);
+    const runtime = new Map();
+    const statuses = activity(route, live, index, runtime);
     const projectOf = membership(projects);
     const snapshotData = {
       projects: projects.map(({ id, name }) => ({ id, name })),
@@ -199,6 +206,7 @@ export function adapter(host) {
         const status = statuses.get(row.id) ?? (row.scheduler_owned ? "busy" : "idle");
         return {
           id: row.id,
+          ...(runtime.get(row.id) ? { runtimeId: runtime.get(row.id) } : {}),
           // Match Desktop sessionTitle. Leave the final placeholder to the locale.
           title:
             (typeof row.title === "string" && row.title.trim()) ||

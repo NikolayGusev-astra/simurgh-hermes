@@ -1,3 +1,5 @@
+import { Live, LiveMode } from './Live.jsx';
+import { createLog, types } from './activity.mjs';
 import { UpdateSettings } from "./updates.jsx";
 import { useEffect, useState, useRef } from "react";
 import {
@@ -384,7 +386,8 @@ function App({ service, page = false }) {
       pinned = settings.pins.includes(k),
       selected = focus === s.id && profile === p.name;
     return (
-      <div key={k} className="line session">
+      <div key={k}>
+      <div className="line session">
         <button
           disabled={blocked}
           className={"line flex " + (selected ? "selected" : "")}
@@ -451,6 +454,8 @@ function App({ service, page = false }) {
         >
           {pinned ? "★" : "☆"}
         </button>
+      </div>
+      {s.runtimeId && settings.liveMode !== 'off' && <Live key={s.runtimeId} profile={p.name} log={service.log} lang={lang} mode={settings.liveMode} session={s} />}
       </div>
     );
   }
@@ -812,6 +817,7 @@ function App({ service, page = false }) {
       </div>
       {options && (
         <div className="line tools" style={{flexWrap:"wrap"}}>
+          <LiveMode lang={lang} mode={settings.liveMode} save={save} />
           <UpdateSettings files={service.files} lang={lang}/>
           <label>
             {t.theme}
@@ -934,6 +940,7 @@ export default {
       });
     const prefs = atom({
       language: "auto",
+      liveMode: "detail",
       last: {},
       folds: {},
       pins: [],
@@ -951,12 +958,19 @@ export default {
         );
       },
     };
+    const log = createLog();
+    for (const type of types) ctx.onEvent(type, event => {
+      if (local() && prefs.get().liveMode !== 'off') log.push(event);
+    });
+    ctx.onDispose(host.state.connectionId.listen(log.clear));
     const service = {
+      log,
       files: ctx.files,
       toggleSidebar: () => ctx.runAction("view.toggleSidebar"),
       prefs,
       save: (patch) => {
         const next = { ...prefs.get(), ...patch };
+        if (next.liveMode === 'off') log.clear();
         prefs.set(next);
         ctx.storage.set("settings", next);
       },

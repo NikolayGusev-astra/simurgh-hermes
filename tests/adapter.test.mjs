@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { adapter } from "../src/adapter.mjs";
 
+test('live details follow the owned lineage and reject ambiguous runtime ids', async () => {
+  const { api, live } = fixture();
+  live[0].status = 'working';
+  const row = async () => (await api.snapshot('work')).sessions[0];
+  assert.equal((await row()).runtimeId, 'runtime');
+  live.push({ ...live[0], profile: 'other', session_key: 'another' });
+  assert.equal((await row()).runtimeId, undefined);
+});
+
 function fixture() {
   const route = {
     connectionId: "remote",
@@ -124,6 +133,7 @@ test("route names and projected metadata only; waiting follows lineage", async (
     sessions: [
       {
         id: "tip",
+        runtimeId: "runtime",
         title: "Demo",
         projectId: "p",
         status: "waiting",
