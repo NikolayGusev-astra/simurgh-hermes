@@ -325,7 +325,7 @@ function Live({ log, session, profile, lang, mode }) {
 import { useState as useState2, useEffect as useEffect2 } from "react";
 
 // package.json
-var version = "0.1.12";
+var version = "0.1.13";
 
 // src/updates.jsx
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
